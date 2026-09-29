@@ -10,4 +10,41 @@
   </parent>
   <artifactId>platform-commons</artifactId>
   <name>platform-commons</name>
+
+  <!--
+    Deliberately minimal at compile scope: this module holds cross-cutting
+    infrastructure (Money, IDs, Clock, error model, correlation filter), not
+    domain logic. It depends on spring-context (for @Configuration/@Bean) and
+    spring-web (for ProblemDetail / OncePerRequestFilter / RestControllerAdvice)
+    because those are genuinely infrastructure concerns every service needs -
+    see ADR-28 for the "why share this much and no more" argument.
+  -->
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-context</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-web</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>jakarta.servlet</groupId>
+      <artifactId>jakarta.servlet-api</artifactId>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <!-- MDC in CorrelationIdFilter needs this directly: spring-context/spring-web
+           pull in spring-jcl (Spring's own logging shim), not slf4j-api itself.
+           Version is managed by the spring-boot-starter-parent BOM. -->
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-api</artifactId>
+    </dependency>
+
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
 </project>
