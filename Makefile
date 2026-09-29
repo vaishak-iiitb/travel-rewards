@@ -1,0 +1,29 @@
+.PHONY: up down reset logs ps build test verify verify-env
+	
+up: ## start Postgres, Redis, Kafka, Kafka UI
+	docker compose up -d --wait
+	echo "Postgres localhost:5433 | Redis localhost:6379 | Kafka localhost:9092 | Kafka UI http://localhost:8090"
+	
+down: ## stop containers (keeps data)
+	docker compose down
+	
+reset: ## stop containers AND wipe data
+	docker compose down -v
+	
+logs:
+	docker compose logs -f --tail=100
+	
+ps:
+	docker compose ps
+	
+build:
+	mvn -q -DskipTests package
+	
+test:
+	mvn -q test
+	
+verify: ## full build + all tests (needs Docker running)
+	mvn -q verify
+	
+verify-env:
+	./scripts/verify-env.sh
