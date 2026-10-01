@@ -1,0 +1,310 @@
+package com.travelrewards.rewards.wallet;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.travelrewards.commons.error.ConflictException;
+import com.travelrewards.commons.error.InsufficientBalanceException;
+import com.travelrewards.rewards.ledger.LedgerAccountRepository;
+import com.travelrewards.rewards.ledger.LedgerService;
+import com.travelrewards.rewards.testsupport.TestUsers;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+@Testcontainers
+class ReservationServiceTest {
+
+    @Container
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    static HikariDataSource dataSource;
+    static JdbcClient jdbcClient;
+    static WalletService walletService;
+    static ReservationService reservationService;
+    static CoinLotRepository coinLotRepository;
+    static CoinLotAllocationRepository allocationRepository;
+    static final Clock CLOCK = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
+    static final Instant FAR_EXPIRY = CLOCK.instant().plus(365, ChronoUnit.DAYS);
+
+    @BeforeAll
+    static void migrateAndConnect() {
+        Flyway.configure()
+                .dataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword())
+                .locations("classpath:db/migration")
+                .load()
+                .migrate();
+
+        // A pooled DataSource, not DriverManagerDataSource: this test fires up
+        // to 200 concurrent transactions, each opening a connection via
+        // TransactionTemplate/DataSourceTransactionManager. DriverManagerDataSource
+        // opens one brand-new physical connection per request with no cap,
+        // which blows past Postgres's default max_connections=100 under this
+        // much concurrency ("sorry, too many clients already"). HikariCP
+        // (Spring Boot's own default pool, already on the classpath via
+        // spring-boot-starter-jdbc) bounds and reuses connections instead.
+        HikariConfig config = new HikariConfig();
+        config.setJdbcUrl(postgres.getJdbcUrl());
+        config.setUsername(postgres.getUsername());
+        config.setPassword(postgres.getPassword());
+        config.setMaximumPoolSize(50); // comfortably under Postgres's default 100-connection cap
+        dataSource = new HikariDataSource(config);
+        jdbcClient = JdbcClient.create(dataSource);
+
+        WalletRepository walletRepository = new WalletRepository(jdbcClient);
+        coinLotRepository = new CoinLotRepository(jdbcClient);
+        CoinReservationRepository reservationRepository = new CoinReservationRepository(jdbcClient);
+        allocationRepository = new CoinLotAllocationRepository(jdbcClient);
+        LedgerAccountRepository ledgerAccountRepository = new LedgerAccountRepository(jdbcClient, CLOCK);
+        LedgerService ledgerService = new LedgerService(jdbcClient, CLOCK);
+
+        walletService = new WalletService(walletRepository, coinLotRepository, ledgerService, ledgerAccountRepository, CLOCK, dataSource);
+        reservationService = new ReservationService(
+                walletRepository, coinLotRepository, reservationRepository, allocationRepository,
+                ledgerService, ledgerAccountRepository, CLOCK, dataSource);
+    }
+
+    @AfterAll
+    static void closePool() {
+        dataSource.close();
+    }
+
+    private UUID newFundedUser(long coins) {
+        UUID userId = TestUsers.insert(jdbcClient);
+        walletService.credit(userId, coins, FAR_EXPIRY, "EARN", "seed-" + UUID.randomUUID());
+        return userId;
+    }
+
+    @Test
+    void reserveMovesCoinsFromAvailableToReservedAndRecordsAllocation() {
+        UUID userId = newFundedUser(500);
+        String bookingRef = "booking-" + UUID.randomUUID();
+
+        CoinReservation reservation = reservationService.reserve(userId, 200, bookingRef, FAR_EXPIRY);
+
+        assertThat(reservation.status()).isEqualTo(ReservationStatus.RESERVED);
+        assertThat(reservation.amount()).isEqualTo(200);
+
+        Wallet wallet = walletService.walletOf(userId);
+        assertThat(wallet.available()).isEqualTo(300);
+        assertThat(wallet.reserved()).isEqualTo(200);
+
+        List<CoinLotAllocation> allocations = allocationRepository.forReservation(reservation.id());
+        assertThat(allocations).hasSize(1);
+        assertThat(allocations.get(0).amount()).isEqualTo(200);
+    }
+
+    @Test
+    void reserveFefoSplitsAcrossMultipleLotsWhenOneLotIsNotEnough() {
+        UUID userId = TestUsers.insert(jdbcClient);
+        Instant soon = CLOCK.instant().plus(10, ChronoUnit.DAYS);
+        Instant later = CLOCK.instant().plus(400, ChronoUnit.DAYS);
+        walletService.credit(userId, 100, soon, "EARN", "lot-soon-" + UUID.randomUUID());
+        walletService.credit(userId, 100, later, "EARN", "lot-later-" + UUID.randomUUID());
+
+        CoinReservation reservation = reservationService.reserve(userId, 150, "booking-" + UUID.randomUUID(), FAR_EXPIRY);
+
+        List<CoinLotAllocation> allocations = allocationRepository.forReservation(reservation.id());
+        assertThat(allocations).hasSize(2); // 100 from the soon-expiring lot, 50 from the later one
+        long totalAllocated = allocations.stream().mapToLong(CoinLotAllocation::amount).sum();
+        assertThat(totalAllocated).isEqualTo(150);
+    }
+
+    @Test
+    void reservingTwiceWithTheSameBookingRefIsIdempotent() {
+        UUID userId = newFundedUser(500);
+        String bookingRef = "booking-dup-" + UUID.randomUUID();
+
+        CoinReservation first = reservationService.reserve(userId, 200, bookingRef, FAR_EXPIRY);
+        CoinReservation second = reservationService.reserve(userId, 200, bookingRef, FAR_EXPIRY);
+
+        assertThat(second.id()).isEqualTo(first.id());
+        assertThat(walletService.walletOf(userId).reserved()).isEqualTo(200); // not 400
+    }
+
+    @Test
+    void reservingMoreThanAvailableThrowsAndChangesNothing() {
+        UUID userId = newFundedUser(100);
+        Wallet before = walletService.walletOf(userId);
+
+        assertThatThrownBy(() -> reservationService.reserve(userId, 101, "booking-" + UUID.randomUUID(), FAR_EXPIRY))
+                .isInstanceOf(InsufficientBalanceException.class);
+
+        Wallet after = walletService.walletOf(userId);
+        assertThat(after.available()).isEqualTo(before.available());
+        assertThat(after.reserved()).isEqualTo(before.reserved());
+    }
+
+    @Test
+    void commitPostsRedeemJournalAndMovesCoinsOutOfReserved() {
+        UUID userId = newFundedUser(500);
+        CoinReservation reservation = reservationService.reserve(userId, 200, "booking-" + UUID.randomUUID(), FAR_EXPIRY);
+
+        reservationService.commit(reservation.id());
+
+        Wallet wallet = walletService.walletOf(userId);
+        assertThat(wallet.available()).isEqualTo(300); // unchanged by commit - already moved at reserve time
+        assertThat(wallet.reserved()).isEqualTo(0); // gone, permanently spent
+        assertThat(reservationService.find(reservation.id()).status()).isEqualTo(ReservationStatus.COMMITTED);
+    }
+
+    @Test
+    void committingTwiceIsIdempotent() {
+        UUID userId = newFundedUser(500);
+        CoinReservation reservation = reservationService.reserve(userId, 200, "booking-" + UUID.randomUUID(), FAR_EXPIRY);
+
+        reservationService.commit(reservation.id());
+        reservationService.commit(reservation.id()); // retried saga step
+
+        assertThat(walletService.walletOf(userId).reserved()).isEqualTo(0); // not negative
+        assertThat(reservationService.find(reservation.id()).status()).isEqualTo(ReservationStatus.COMMITTED);
+    }
+
+    @Test
+    void releaseAfterCommitIsRejected() {
+        UUID userId = newFundedUser(500);
+        CoinReservation reservation = reservationService.reserve(userId, 200, "booking-" + UUID.randomUUID(), FAR_EXPIRY);
+        reservationService.commit(reservation.id());
+
+        assertThatThrownBy(() -> reservationService.release(reservation.id()))
+                .isInstanceOf(ConflictException.class);
+    }
+
+    @Test
+    void releaseRestoresExactLotsAndWalletBalances() {
+        UUID userId = TestUsers.insert(jdbcClient);
+        Instant soon = CLOCK.instant().plus(10, ChronoUnit.DAYS);
+        Instant later = CLOCK.instant().plus(400, ChronoUnit.DAYS);
+        walletService.credit(userId, 100, soon, "EARN", "lot-soon-" + UUID.randomUUID());
+        walletService.credit(userId, 100, later, "EARN", "lot-later-" + UUID.randomUUID());
+
+        long beforeSumRemaining = coinLotRepository.sumRemaining(userId);
+        CoinReservation reservation = reservationService.reserve(userId, 150, "booking-" + UUID.randomUUID(), FAR_EXPIRY);
+        assertThat(coinLotRepository.sumRemaining(userId)).isEqualTo(beforeSumRemaining - 150);
+
+        reservationService.release(reservation.id());
+
+        assertThat(coinLotRepository.sumRemaining(userId)).isEqualTo(beforeSumRemaining); // exactly restored
+        Wallet wallet = walletService.walletOf(userId);
+        assertThat(wallet.available()).isEqualTo(200);
+        assertThat(wallet.reserved()).isEqualTo(0);
+        assertThat(reservationService.find(reservation.id()).status()).isEqualTo(ReservationStatus.RELEASED);
+    }
+
+    @Test
+    void releasingTwiceIsIdempotent() {
+        UUID userId = newFundedUser(500);
+        CoinReservation reservation = reservationService.reserve(userId, 200, "booking-" + UUID.randomUUID(), FAR_EXPIRY);
+
+        reservationService.release(reservation.id());
+        reservationService.release(reservation.id()); // retried compensation
+
+        assertThat(walletService.walletOf(userId).available()).isEqualTo(500); // not 700
+    }
+
+    @Test
+    void clawbackTakesExactlyWhatWasRequestedWhenAvailable() {
+        UUID userId = newFundedUser(500);
+
+        ClawbackResult result = reservationService.clawback(userId, 300, "refund-" + UUID.randomUUID());
+
+        assertThat(result.clawedBack()).isEqualTo(300);
+        assertThat(result.shortfall()).isEqualTo(0);
+        assertThat(result.hasShortfall()).isFalse();
+        assertThat(walletService.walletOf(userId).available()).isEqualTo(200);
+    }
+
+    @Test
+    void clawbackMoreThanAvailableTakesWhatItCanAndReportsShortfallNeverGoingNegative() {
+        UUID userId = newFundedUser(100);
+
+        ClawbackResult result = reservationService.clawback(userId, 300, "refund-" + UUID.randomUUID());
+
+        assertThat(result.clawedBack()).isEqualTo(100);
+        assertThat(result.shortfall()).isEqualTo(200);
+        assertThat(result.hasShortfall()).isTrue();
+        assertThat(walletService.walletOf(userId).available()).isEqualTo(0); // never negative
+    }
+
+    @Test
+    void clawbackIsIdempotentPerSourceId() {
+        UUID userId = newFundedUser(500);
+        String sourceId = "refund-dup-" + UUID.randomUUID();
+
+        reservationService.clawback(userId, 200, sourceId);
+        reservationService.clawback(userId, 200, sourceId); // retried
+
+        assertThat(walletService.walletOf(userId).available()).isEqualTo(300); // not 100
+    }
+
+    /**
+     * The headline concurrency test (ADR-08, build plan S6): 200 parallel
+     * reserve attempts against a wallet with exactly enough for 50 of them.
+     * The wallet row lock must serialize every attempt so exactly 50 succeed
+     * and the other 150 fail cleanly with InsufficientBalanceException -
+     * never a partial reserve, never an oversold wallet. If the lock were
+     * missing or broken, more than 50 could succeed (a lost-update race) or
+     * the final totals could be inconsistent.
+     */
+    @Test
+    void twoHundredParallelReservesOnBalanceForExactlyFiftySucceedExactlyFifty() throws Exception {
+        UUID userId = newFundedUser(50);
+        int attempts = 200;
+
+        // Pool size MUST equal the barrier's party count: a CyclicBarrier only
+        // trips once every party has called await(), so if fewer threads exist
+        // than parties, later-queued tasks can never reach the barrier and
+        // earlier ones block forever waiting for them - a hang, not a failure.
+        ExecutorService pool = Executors.newFixedThreadPool(attempts);
+        CyclicBarrier barrier = new CyclicBarrier(attempts);
+        AtomicInteger succeeded = new AtomicInteger();
+        AtomicInteger insufficientBalance = new AtomicInteger();
+        List<Future<?>> futures = new java.util.ArrayList<>();
+
+        for (int i = 0; i < attempts; i++) {
+            String bookingRef = "booking-race-" + i + "-" + UUID.randomUUID();
+            futures.add(pool.submit(() -> {
+                try {
+                    barrier.await();
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+                try {
+                    reservationService.reserve(userId, 1, bookingRef, FAR_EXPIRY);
+                    succeeded.incrementAndGet();
+                } catch (InsufficientBalanceException e) {
+                    insufficientBalance.incrementAndGet();
+                }
+            }));
+        }
+        for (Future<?> f : futures) {
+            f.get();
+        }
+        pool.shutdown();
+
+        assertThat(succeeded.get()).isEqualTo(50);
+        assertThat(insufficientBalance.get()).isEqualTo(150);
+
+        Wallet finalWallet = walletService.walletOf(userId);
+        assertThat(finalWallet.available()).isEqualTo(0);
+        assertThat(finalWallet.reserved()).isEqualTo(50);
+    }
+}

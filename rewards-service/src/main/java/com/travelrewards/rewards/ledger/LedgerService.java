@@ -37,6 +37,22 @@ public class LedgerService {
     }
 
     public UUID post(Journal journal) {
+        return tryPost(journal).journalId();
+    }
+
+    /**
+     * Same as {@link #post}, but tells the caller whether THIS call was the
+     * one that actually inserted the journal ({@code newlyPosted = true}) or
+     * whether it found an already-posted journal and did nothing further
+     * ({@code newlyPosted = false}). {@link #post} is kept as the simple
+     * entry point for callers that only need the id (S4, S5's
+     * {@code WalletService.credit}, which uses a different idempotency
+     * check); callers that need to conditionally apply a side effect only on
+     * first post - S6's {@code ReservationService.clawback}, which has no
+     * natural "does a row exist for this journal" marker the way a coin lot
+     * does - use {@code tryPost} directly instead.
+     */
+    public PostResult tryPost(Journal journal) {
         journal.assertBalanced();
 
         UUID newJournalId = Ids.newId(clock);
@@ -54,7 +70,7 @@ public class LedgerService {
 
         if (inserted.isEmpty()) {
             // Already posted by an earlier call (or another instance) - idempotent no-op.
-            return existingJournalId(journal.sourceType(), journal.sourceId());
+            return new PostResult(existingJournalId(journal.sourceType(), journal.sourceId()), false);
         }
 
         UUID journalId = inserted.get();
@@ -69,8 +85,11 @@ public class LedgerService {
                     .param("amount", entry.amount())
                     .update();
         }
-        return journalId;
+        return new PostResult(journalId, true);
     }
+
+    /** Result of {@link #tryPost}. {@code newlyPosted} is false exactly when this call was a duplicate of an already-posted journal. */
+    public record PostResult(UUID journalId, boolean newlyPosted) {}
 
     private UUID existingJournalId(String sourceType, String sourceId) {
         return jdbcClient.sql("SELECT id FROM ledger_journals WHERE source_type = :sourceType AND source_id = :sourceId")
