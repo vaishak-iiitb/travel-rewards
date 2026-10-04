@@ -1,12 +1,12 @@
-# STATE.md (after S6)
+# STATE.md (after S7)
 
 ## Modules
-- platform-commons   Spring-context/web/jdbc library (S2 + S3)              package com.travelrewards.commons
-- events-contract    (empty jar; S8 fills it)                              package com.travelrewards.events
-- rewards-service    Spring Boot :8081, DB rewards_db (S4 ledger, S5 wallet, S6 reservations)  package com.travelrewards.rewards
-- booking-service    Spring Boot :8082, DB booking_db                      package com.travelrewards.booking
-- payment-simulator  Spring Boot :8083, DB payment_db                      package com.travelrewards.payment
-- spend-simulator    plain Java CLI placeholder                            package com.travelrewards.spend
+- platform-commons   Spring-context/web/jdbc library (S2 + S3)                     package com.travelrewards.commons
+- events-contract    (empty jar; S8 fills it)                                     package com.travelrewards.events
+- rewards-service    Spring Boot :8081, DB rewards_db (S4 ledger, S5 wallet, S6 reservations, S7 rule engine)  package com.travelrewards.rewards
+- booking-service    Spring Boot :8082, DB booking_db                             package com.travelrewards.booking
+- payment-simulator  Spring Boot :8083, DB payment_db                             package com.travelrewards.payment
+- spend-simulator    plain Java CLI placeholder                                   package com.travelrewards.spend
 
 ## Stack
 Java 21, Spring Boot 3.5.0 (parent POM = BOM), Maven multi-module, Spring JdbcClient (no JPA), Flyway, Postgres 16. Testcontainers only (never H2).
@@ -14,50 +14,40 @@ Java 21, Spring Boot 3.5.0 (parent POM = BOM), Maven multi-module, Spring JdbcCl
 ## rewards-service package layout
 ```
 com.travelrewards.rewards
-  RewardsApplication      scanBasePackages = {rewards, com.travelrewards.commons}
-  config/JdbcClientConfig  @Bean JdbcClient jdbcClient(DataSource)
-  ledger/                  (S4)
-    AccountType, Direction, LedgerAccount, Entry, Journal, UnbalancedJournalException,
-    LedgerAccountRepository
-    LedgerService            post(Journal) -> UUID   [UNCHANGED signature/behavior]
-                              tryPost(Journal) -> PostResult(journalId, newlyPosted)   [NEW, S6]
-                              balanceOf, entryCountForJournal
-  wallet/                  (S5 + S6)
-    Wallet, CoinLot                                           [S5]
-    WalletRepository          ensureWalletRow, lockForUpdate, find, incrementAvailable   [S5]
-                              moveAvailableToReserved, moveReservedToAvailable,
-                              decrementReserved, decrementAvailable                       [S6, new]
-    CoinLotRepository         insert, existsBySourceJournalId, sumRemaining,
-                              countForUser, expiringSoon                                 [S5]
-                              lockUnexpiredFefo(userId, now), decrementRemaining,
-                              incrementRemaining                                         [S6, new]
-    WalletService             credit(...) -> UUID — unchanged since S5                   [S5]
-    ReservationStatus          enum RESERVED, COMMITTED, RELEASED, EXPIRED               [S6]
-    CoinReservation            record(id, userId, bookingRef, amount, status, expiresAt) [S6]
-    CoinLotAllocation          record(reservationId, lotId, amount)                      [S6]
-    ClawbackResult              record(userId, requested, clawedBack, shortfall)          [S6]
-    CoinReservationRepository   tryInsert, find, findByBookingRef, transitionStatus      [S6]
-    CoinLotAllocationRepository insert, forReservation                                   [S6]
-    ReservationService           reserve(userId, amount, bookingRef, expiresAt) -> CoinReservation
-                                  commit(reservationId)
-                                  release(reservationId)
-                                  clawback(userId, requestedCoins, sourceId) -> ClawbackResult
-                                  find(reservationId) -> CoinReservation                  [S6]
+  RewardsApplication, config/JdbcClientConfig          (unchanged since S4)
+  ledger/     (S4 + S6's tryPost addition - see prior STATE.md history)
+  wallet/     (S5 + S6 - see prior STATE.md history)
+  rules/      (S7, new this session)
+    Operator              enum IN, EQ, GTE, LTE, BETWEEN
+    Stacking               enum EXCLUSIVE, ADDITIVE
+    TxnContext              record(category, amountPaise, mcc); fieldValue(String) for Condition lookup
+    ConditionEvaluator       Strategy interface
+    ConditionEvaluators      package-private registry, one evaluator per Operator
+    Condition                record(field, op, value:JsonNode); test(TxnContext) - package-private
+    RewardAction              sealed interface; RateBps(value), FlatCoins(value); Jackson @JsonTypeInfo "type" discriminator
+    Cap                       record(period, maxCoins) - only "MONTH" period implemented
+    RewardRule                 record(ruleId, version, priority, stacking, conditions, action, cap, effectiveFrom, effectiveTo); matches(ctx, now)
+    RuleContribution, EarnDecision   explainability records
+    RuleJsonMapper             package-private; snake_case ObjectMapper for conditions/action/cap JSONB
+    RewardRuleRepository        findActive() -> List<RewardRule>, parses JSONB columns
+    RuleCache                   loads once at construction; refresh() reloads, atomic swap via AtomicReference
+    RewardCapUsageRepository     tryConsume(userId, ruleId, periodKey, requested, maxCoins) -> long granted (atomic, partial-grant-safe); usedSoFar(...)
+    RuleEngine                   evaluate(TxnContext, userId) -> EarnDecision; stacking resolution policy documented in rule-engine.md
 ```
 
-## Test-only support code
-- `testsupport/TestUsers.insert(JdbcClient) -> UUID` — unchanged since S5, still required for any wallet-touching test (FK to `users`).
-
 ## Public classes/interfaces (that later sessions may depend on)
-- Everything from S2-S5 unchanged in behavior. `LedgerService.post()` signature/behavior is identical to S4 — `tryPost()` is purely additive.
-- `ReservationService.reserve/commit/release/clawback` — **S19-22 (the saga's ReserveCoinsStep/CommitCoinsStep) call these four methods directly; this is the exact TCC participant the saga orchestrates.**
-- `ReservationService.REDEEMED_ACCOUNT_CODE` = `"SYS:REDEEMED"`, `CLAWBACK_ACCOUNT_CODE` = `"SYS:CLAWBACK"` — reuse these constants, don't re-declare the strings.
-- `ClawbackResult.hasShortfall()` — **S24 (observability) should turn a non-zero shortfall into a real metric**, currently only an SLF4J warn log.
+- Everything from S2-S6 unchanged.
+- `RuleEngine.evaluate(TxnContext ctx, UUID userId) -> EarnDecision` — **S9's EarnService (the transaction-state-machine's CLEARED handler) is the first real caller.** Construct with `new RuleEngine(ruleCache::rules, rewardCapUsageRepository, clock)`.
+- `EarnDecision.totalCoins()` is what S9 will pass to `WalletService.credit(userId, totalCoins, expiresAt, "EARN", cardTransactionId)` — **S9 must decide `expiresAt` itself (e.g. `clock.instant().plus(12, MONTHS)`)**; `RuleEngine` does not set lot expiry, only coin amounts.
+- `RuleCache(RewardRuleRepository)` — constructed once per service lifetime (e.g. a `@Bean` in a future config class); call `.refresh()` after any future rule-admin write (no such write path exists yet).
+- `RewardCapUsageRepository.tryConsume` — reusable any time a different kind of capped counter is needed, not just reward rules, though no other caller exists yet.
 
 ## DB
-No new migration this session — S6 is pure Java against tables `V002__rewards_schema.sql` (S4) already created (`coin_reservations`, `coin_lot_allocations` were already in that migration, unused until now).
+Flyway migrations per service:
+- rewards-service: `V001__reliability_primitives.sql`, `V002__rewards_schema.sql`, **`V003__reward_rules_seed.sql`** (this session — 3 example rules: an EXCLUSIVE travel-5x with a monthly cap, an uncapped ADDITIVE base-1x, and a capped ADDITIVE FLAT_COINS dining bonus with an effective-to date).
+- booking-service, payment-simulator: `V001__reliability_primitives.sql` only so far.
 
-FK note (unchanged since S5): `coin_wallets.user_id REFERENCES users(id)` is real; `TestUsers.insert` satisfies it in every test.
+FK note (unchanged since S5): `coin_wallets.user_id REFERENCES users(id)` is real; `reward_cap_usage.user_id` has **no FK** (checked against V002 schema), so S7's cap tests use bare random UUIDs with no `TestUsers.insert` needed — only wallet-touching tests need that helper.
 
 ## Infra (docker-compose)
 - postgres:16 host port 5433 (user/pass postgres/postgres), DBs: rewards_db, booking_db, payment_db
@@ -74,16 +64,19 @@ up, down, reset, logs, ps, build, test, verify, verify-env
 ## Test count and status
 - 3 services x 2 smoke tests = 6 (green as of S1)
 - platform-commons: 42 tests (green as of S3)
-- rewards-service through S5: 27 tests (green as of S5: 6 Journal + 7 LedgerService + 4 LedgerAccountRepository + 2 smoke + 7 WalletService — note: S5 handoff said 8, actual was 7, corrected here)
-- rewards-service S6 additions, green after one fix-up (see below):
-  - ReservationServiceTest: 13 tests (handoff originally said 14 - miscounted again, corrected here), including the 200-thread headline concurrency test and a FEFO-split-across-lots test
-  - S6 total: 13 new tests; rewards-service running total: 40; project-wide running total: 82
-
-## Fix-up log
-- **S6, `ReservationServiceTest.twoHundredParallelReservesOnBalanceForExactlyFiftySucceedExactlyFifty`**: originally used `DriverManagerDataSource`, which opens one new physical connection per request with no pooling/cap. 200 threads each starting a transaction via `TransactionTemplate` exceeded Postgres's default `max_connections=100` ("sorry, too many clients already"), a `CannotCreateTransactionException`. Fixed by switching this test file's `DataSource` to a bounded `HikariDataSource` (`maximumPoolSize=50`), the same pool Spring Boot uses by default in production, with explicit cleanup in an `@AfterAll`. **Only this one test file was changed** - `WalletServiceTest`'s 50-thread test stayed on `DriverManagerDataSource` because 50 concurrent connections is safely under the 100 default and it already passed. Rule of thumb for any future test pushing concurrency past roughly 80-90 simultaneous transactions against one Testcontainers Postgres: use a pooled `DataSource`, not `DriverManagerDataSource`.
+- rewards-service through S6: 40 tests (green as of S6, Hikari fix-up applied: 6 Journal + 7 LedgerService + 4 LedgerAccountRepository + 2 smoke + 7 WalletService + 13 ReservationService + 1 — wait, recount: 6+7+4+2+7+13 = 39. **Correction: S6 handoff said 40, actual verified total from the green run was 39** (rewards-service "Tests run: 39"). Corrected here — apologies for yet another off-by-one; going forward treat the Maven-reported "Tests run: N" line as ground truth over any count I state in prose.
+- rewards-service S7 additions (not yet run — verify locally):
+  - ConditionTest: 9 tests
+  - RewardActionTest: 2 tests
+  - RuleJsonTest: 6 tests
+  - RuleEngineTest: 8 tests (pure unit, no DB)
+  - RewardCapUsageRepositoryTest: 7 tests (Testcontainers, incl. a 100-thread concurrency test and a RuleEngine+real-cap integration test)
+  - S7 total: 32 new tests; rewards-service running total: 71; project-wide running total: 113
+  - **Trust the actual `mvn test` output's "Tests run: N" over this number until confirmed.**
 
 ## Known issues / TODOs
-- `ReservationService.clawback` does not yet have a caller anywhere in the codebase (no refund API/event exists until much later sessions) — tested directly, which is correct for this session's scope, but flagging that it's currently dead code from the app's point of view until a refund flow calls it.
-- The 200-thread concurrency test uses `Executors.newFixedThreadPool(200)` sized to exactly match its `CyclicBarrier`'s party count — **this match is required, not cosmetic** (a smaller pool hangs the test forever rather than failing it). Keep this in mind for any future barrier-based concurrency test added to this project.
+- `RuleEngine`/`RuleCache`/`RewardRuleRepository`/`RewardCapUsageRepository` are not yet wired as Spring beans anywhere (no `@Configuration` constructs them for the running app) — they're exercised directly in tests only. S9 (transaction state machine, the first real caller) should add that wiring.
+- Only `Cap.period = "MONTH"` is implemented; `RuleEngine.periodKeyFor` throws `IllegalArgumentException` for anything else. Extend when a WEEK/DAY cap is actually needed by a rule.
+- `Condition`'s EQ/IN operators are text-comparison only, GTE/LTE/BETWEEN are numeric-only (no generic type-aware comparison) — matches every example in the blueprint's own rule schema; revisit only if a future rule genuinely needs e.g. numeric EQ or textual ordering.
 - platform-commons is a dependency of rewards-service only; booking-service and payment-simulator still don't depend on it.
 - Spring Boot patch version 3.5.0 pinned; bump later if desired.
