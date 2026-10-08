@@ -10,4 +10,31 @@
   </parent>
   <artifactId>events-contract</artifactId>
   <name>events-contract</name>
+
+  <!--
+    Deliberately dependency-light: event DTOs + a hand-rolled schema
+    validator, pure Jackson, no Kafka client here. spend-simulator (and
+    later, rewards-service's consumer in S10) depend on this module and add
+    kafka-clients themselves - see ADR-28's "shared libraries hold
+    cross-cutting infrastructure, not domain logic" stance, applied here to
+    "this holds the wire format, not how anyone talks to Kafka".
+  -->
+  <dependencies>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+    </dependency>
+    <dependency>
+      <!-- Separate artifact from jackson-databind: needed for java.time.Instant
+           (de)serialization, used by EventEnvelope.occurredAt. -->
+      <groupId>com.fasterxml.jackson.datatype</groupId>
+      <artifactId>jackson-datatype-jsr310</artifactId>
+    </dependency>
+
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
 </project>

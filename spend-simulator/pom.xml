@@ -10,4 +10,58 @@
   </parent>
   <artifactId>spend-simulator</artifactId>
   <name>spend-simulator</name>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.travelrewards</groupId>
+      <artifactId>events-contract</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+    <dependency>
+      <!-- Plain Kafka client, not spring-kafka: this is a standalone CLI tool
+           (ADR-28 lists it separately from the two real services), not a
+           Spring application - no need for Spring's Kafka autoconfiguration.
+           Version is managed by the spring-boot-starter-parent BOM even
+           though spring-kafka itself isn't a dependency here. -->
+      <groupId>org.apache.kafka</groupId>
+      <artifactId>kafka-clients</artifactId>
+    </dependency>
+
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-testcontainers</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>kafka</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <configuration>
+          <archive>
+            <manifest>
+              <mainClass>com.travelrewards.spend.SpendSimulatorMain</mainClass>
+            </manifest>
+          </archive>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
 </project>

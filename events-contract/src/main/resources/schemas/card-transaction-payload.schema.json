@@ -1,0 +1,19 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://travelrewards.com/schemas/card-transaction-payload.schema.json",
+  "title": "CardTransactionPayload",
+  "description": "Payload for card.transaction.{authorized,cleared,reversed,refunded} events - same shape for all four; the lifecycle stage is the envelope's event_type.",
+  "type": "object",
+  "required": ["external_txn_id", "card_id", "user_id", "merchant_name", "mcc", "category", "amount_paise", "currency"],
+  "properties": {
+    "external_txn_id": { "type": "string" },
+    "card_id": { "type": "string", "format": "uuid" },
+    "user_id": { "type": "string", "format": "uuid" },
+    "merchant_name": { "type": "string" },
+    "mcc": { "type": "string" },
+    "category": { "type": "string" },
+    "amount_paise": { "type": "integer", "minimum": 1 },
+    "currency": { "type": "string", "minLength": 3, "maxLength": 3 }
+  },
+  "additionalProperties": true
+}
