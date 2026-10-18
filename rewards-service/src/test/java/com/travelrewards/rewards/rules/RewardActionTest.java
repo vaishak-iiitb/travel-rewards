@@ -6,11 +6,16 @@ import org.junit.jupiter.api.Test;
 
 class RewardActionTest {
 
+    // Expected values come from ADR-05 (1 coin = Rs 1 = 100 paise), worked by hand:
+    //   10,000 paise * 5% = 500 paise  = 5 coins
+    //   19,999 paise * 5% = 999 paise  = 9 coins (floors, not rounds to 10)
+    //       99 paise * 5% =   4 paise  = 0 coins
     @Test
-    void rateBpsFloorsLikeMoneyPercentBps() {
+    void rateBpsPaysWholeCoinsAndFloorsPerAdr05() {
         RewardAction action = new RewardAction.RateBps(500); // 5%
-        assertThat(action.computeCoins(10_000)).isEqualTo(500);
-        assertThat(action.computeCoins(99)).isEqualTo(4); // floors, not rounds
+        assertThat(action.computeCoins(10_000)).isEqualTo(5);
+        assertThat(action.computeCoins(19_999)).isEqualTo(9);
+        assertThat(action.computeCoins(99)).isZero();
     }
 
     @Test

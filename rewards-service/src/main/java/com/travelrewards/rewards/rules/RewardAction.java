@@ -24,11 +24,20 @@ public sealed interface RewardAction permits RewardAction.RateBps, RewardAction.
 
     long computeCoins(long amountPaise);
 
-    /** Reuses {@link Money#percentBps}: floors, never over-credits - same rounding policy as everywhere else coins are computed from paise. */
+    /**
+     * Pays a rate of the transaction amount. {@link Money#percentBps} returns
+     * the reward in PAISE (floored, never over-credits); coins are whole
+     * rupees (ADR-05: 1 coin = Rs 1 = 100 paise), so the result is floored
+     * once more into coins. Rs 100 (10,000 paise) at 500 bps = 500 paise = 5 coins.
+     */
     record RateBps(int value) implements RewardAction {
+
+        static final long PAISE_PER_COIN = 100L;
+
         @Override
         public long computeCoins(long amountPaise) {
-            return Money.of(amountPaise, "INR").percentBps(value);
+            long rewardPaise = Money.of(amountPaise, "INR").percentBps(value);
+            return Math.floorDiv(rewardPaise, PAISE_PER_COIN);
         }
     }
 

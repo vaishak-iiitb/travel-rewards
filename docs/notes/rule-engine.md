@@ -99,3 +99,16 @@ campaign's intended end date.
 | Priority ties | Deterministic tie-break (ruleId ASC) | Reject/throw as a config error | Throwing wins once a rule-admin UI exists that can validate and warn about ties *before* they reach production evaluation |
 | Cap scope | Every action type, uniformly | RateBps only, FlatCoins uncapped | Uncapped flat bonuses win only for genuinely one-off, manually-triggered bonuses where a human already controls frequency - risky as a general default |
 | Cap grant atomicity | Single CTE + `FOR UPDATE` + `RETURNING` | Read `used`, compute in Java, then conditional `UPDATE` (retry loop on conflict) | The retry-loop version is more portable across databases without CTE/locking support; on Postgres specifically, the single-statement version is strictly better (no retry logic to get wrong, one round trip) |
+
+## Fix-up (found in S9): coins vs paise unit bug in `RateBps`
+`RewardAction.RateBps.computeCoins` returned `Money.percentBps(...)` directly.
+That value is a reward in **paise**, but coins are whole rupees (ADR-05:
+1 coin = Rs 1 = 100 paise), so every rate rule paid 100x too many coins
+(Rs 100 at 5% gave 500 coins; ADR-05 says 5). Fixed by flooring
+`rewardPaise / PAISE_PER_COIN` (100) after the bps math.
+
+**Why the S7 test missed it:** `RewardActionTest` asserted `computeCoins(10_000) == 500`,
+a number copied from what the implementation produced, not derived from the
+spec. The test and the bug agreed with each other. **Lesson: expected values
+in tests come from the spec (ADR-05's worked example), never from running the
+code under test.** The corrected test asserts 10,000 -> 5, 19,999 -> 9, 99 -> 0.

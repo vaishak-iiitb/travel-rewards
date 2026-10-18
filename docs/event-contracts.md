@@ -62,3 +62,14 @@ java -jar spend-simulator/target/spend-simulator-0.1.0-SNAPSHOT.jar \
   --refund-pct=0.05 --duplicate-pct=0.02 --out-of-order-pct=0.03 --seed=42
 ```
 Open http://localhost:8090 (kafka-ui) to see the messages on `card.transactions.v1`.
+
+
+## Rewards events (S9) - topic `rewards.events.v1`
+Published by rewards-service through its outbox (publisher arrives in S11); Kafka key = `user_id`
+(envelope `aggregate_id`), producer `rewards-service`, `correlation_id` = external transaction id,
+`causation_id` = the card event that triggered it.
+
+| event_type | Payload (snake_case on the wire) |
+|---|---|
+| `rewards.coins.credited` | `user_id`, `external_txn_id`, `coins`, `expires_at`, `contributions[{rule_id, rule_version, coins}]` (contributions sum to `coins`) |
+| `rewards.coins.clawed_back` | `user_id`, `external_txn_id`, `requested_coins`, `clawed_back_coins`, `shortfall_coins` |
