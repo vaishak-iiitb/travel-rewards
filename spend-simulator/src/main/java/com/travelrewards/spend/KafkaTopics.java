@@ -1,5 +1,6 @@
 package com.travelrewards.spend;
 
+import com.travelrewards.events.cardtxn.CardTransactionTopics;
 import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.ExecutionException;
@@ -16,13 +17,13 @@ import org.apache.kafka.common.errors.TopicExistsException;
  */
 public final class KafkaTopics {
 
-    public static final String CARD_TRANSACTIONS = "card.transactions.v1";
-    public static final String CARD_TRANSACTIONS_RETRY_5S = "card.transactions.retry.5s";
-    public static final String CARD_TRANSACTIONS_RETRY_1M = "card.transactions.retry.1m";
-    public static final String CARD_TRANSACTIONS_DLQ = "card.transactions.dlq";
+    public static final String CARD_TRANSACTIONS = CardTransactionTopics.MAIN;
+    public static final String CARD_TRANSACTIONS_RETRY_5S = CardTransactionTopics.RETRY_5S;
+    public static final String CARD_TRANSACTIONS_RETRY_1M = CardTransactionTopics.RETRY_1M;
+    public static final String CARD_TRANSACTIONS_DLQ = CardTransactionTopics.DLQ;
 
-    private static final int MAIN_PARTITIONS = 6;
-    private static final int DLQ_PARTITIONS = 1;
+    private static final int MAIN_PARTITIONS = CardTransactionTopics.MAIN_PARTITIONS;
+    private static final int DLQ_PARTITIONS = CardTransactionTopics.DLQ_PARTITIONS;
 
     private KafkaTopics() {}
 

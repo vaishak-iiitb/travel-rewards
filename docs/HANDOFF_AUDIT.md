@@ -71,5 +71,10 @@ Follows the plan's order, with the MVP cut line from HANDOFF 5.1:
 - **Flutter SDK:** install it only if you want S28-S31. Otherwise those sessions are cut.
 - Nothing else blocks right now. JWT signing keys will be generated locally at runtime or test time and never committed.
 
+## Progress log
+| Session | Commit / tag | Notes |
+|---|---|---|
+| S10 | `session-10` | Consumer, retry topics, DLQ, replay. Separate fix: the spend-simulator jar was not executable (`1702506`) |
+
 ## Blockers
 None.

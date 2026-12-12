@@ -9,6 +9,30 @@ spring:
     password: ${DB_PASSWORD:postgres}
   flyway:
     enabled: true
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: rewards-service
+      auto-offset-reset: earliest
+      enable-auto-commit: false      # offsets are committed only after the DB tx (ADR-14)
+      max-poll-records: 100
+      properties:
+        isolation.level: read_committed
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+    listener:
+      ack-mode: manual
+rewards:
+  coin-expiry-months: 12
+  consumer:
+    retry5s-delay: 5s
+    retry1m-delay: 1m
+    max-retry-attempts: 4
+    in-process-attempts: 3
+    in-process-base-backoff: 200ms
+    in-process-max-backoff: 2s
 management:
   endpoints:
     web:

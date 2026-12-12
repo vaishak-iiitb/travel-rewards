@@ -35,8 +35,9 @@ mvn -pl rewards-service -am test -Dtest='<TestClass>#<method>' -Dsurefire.failIf
 
 # Run a service (needs make up)
 cd rewards-service && mvn spring-boot:run      # :8081; booking-service :8082, payment-simulator :8083
-# Spend simulator (CLI, publishes card-txn events to Kafka)
-java -jar spend-simulator/target/spend-simulator-0.1.0-SNAPSHOT.jar --count=500
+# After make build: publish card-txn events / replay the DLQ (then exits)
+make simulate ARGS="--count=500 --duplicate-pct=0.1 --seed=42"
+make replay-dlq
 ```
 Trust Maven's own "Tests run" line for test counts.
 

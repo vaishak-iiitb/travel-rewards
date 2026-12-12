@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.travelrewards.commons.outbox.OutboxRepository;
+import com.travelrewards.commons.outbox.ProcessedMessageRepository;
 import com.travelrewards.events.EventEnvelope;
 import com.travelrewards.events.EventJsonMapper;
 import com.travelrewards.events.cardtxn.CardTransactionEventTypes;
@@ -108,14 +109,15 @@ class CardTransactionEventHandlerTest {
         CardTransactionRepository txnRepository = new CardTransactionRepository(jdbc);
         UserCardProvisioner provisioner = new UserCardProvisioner(jdbc);
         OutboxRepository outbox = new OutboxRepository(jdbc);
+        ProcessedMessageRepository processedMessages = new ProcessedMessageRepository(jdbc);
 
         EarnService earnService = new EarnService(new RuleEngine(ruleCache::rules, capUsage, CLOCK),
                 walletService, reservationService, txnRepository, outbox, CLOCK, 12);
-        handler = new CardTransactionEventHandler(txnRepository, provisioner, earnService, CLOCK, dataSource);
+        handler = new CardTransactionEventHandler(txnRepository, processedMessages, provisioner, earnService, CLOCK, dataSource);
 
         EarnService noRulesEarnService = new EarnService(new RuleEngine(() -> List.of(), capUsage, CLOCK),
                 walletService, reservationService, txnRepository, outbox, CLOCK, 12);
-        noRulesHandler = new CardTransactionEventHandler(txnRepository, provisioner, noRulesEarnService, CLOCK, dataSource);
+        noRulesHandler = new CardTransactionEventHandler(txnRepository, processedMessages, provisioner, noRulesEarnService, CLOCK, dataSource);
     }
 
     @AfterAll

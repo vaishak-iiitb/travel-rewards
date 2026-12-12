@@ -1,4 +1,4 @@
-# STATE.md (after S9 + handoff audit)
+# STATE.md (after S10)
 
 Docs: docs/blueprint.md (architecture/ADRs/DDL), docs/BUILD_PLAN.md (sessions), docs/HANDOFF.md (brief), docs/HANDOFF_AUDIT.md (audit).
 
@@ -54,9 +54,24 @@ txn/      (S9, new)
   UserCardProvisioner(JdbcClient).ensureExists(userId, cardId)      SIMULATION-ONLY
   EarnService(RuleEngine, WalletService, ReservationService, CardTransactionRepository, OutboxRepository, Clock, int coinExpiryMonths): earn(txn, causationEventId)->EarnDecision ; refund(txn, causationEventId)->ClawbackResult|null   (no own transaction: must run inside the handler's)
   HandlingOutcome(TransitionResult result, EarnDecision earn, ClawbackResult clawback) ; HandlingOutcome.of(result)
-  CardTransactionEventHandler(CardTransactionRepository, UserCardProvisioner, EarnService, Clock, DataSource).handle(EventEnvelope<CardTransactionPayload>) -> HandlingOutcome   ONE transaction
+  CardTransactionEventHandler(CardTransactionRepository, ProcessedMessageRepository, UserCardProvisioner, EarnService, Clock, DataSource).handle(EventEnvelope<CardTransactionPayload>) -> HandlingOutcome   ONE transaction
+     first step: processed_messages.tryInsert(CONSUMER="rewards.card-transactions", eventId) -> 0 rows = DUPLICATE; only APPLIED commits (all else rolls back, incl. the dedupe row)
+config/RewardsWiringConfig  @Bean for every repository/service above + the handler (domain classes stay annotation-free)
+messaging/  (S10)
+  CardTransactionListener   3 @KafkaListener containers: card-txn-main (concurrency ${rewards.consumer.main-concurrency:3}), card-txn-retry-5s, card-txn-retry-1m; autoStartup ${rewards.consumer.listeners-enabled:true}; manual ack after process()
+  CardTransactionProcessor.process(ConsumerRecord) - parse+schema (EventSchemaValidator) -> handler -> route; returns = safe to ack, throws = do not ack
+  FailureRouter.route(record, FailureKind, msg, error) -> RetryRouting.Route   sync send to retry/DLQ with RetryHeaders (x-attempts, x-not-before, x-original-*, x-error-*, x-stacktrace)
+  RetryRouting.next(kind, prevAttempts, nowMillis, props) pure: hop1 retry.5s, hops 2..max retry.1m, then DLQ; non-retryable -> DLQ
+  FailureKind {OUT_OF_ORDER, TRANSIENT (retryable); ILLEGAL_TRANSITION, POISON}
+  Backoff(base, max, RandomGenerator).delayMillis(attempt)  exponential, equal jitter
+  ConsumerProperties  @ConfigurationProperties("rewards.consumer"): retry5s-delay 5s, retry1m-delay 1m, max-retry-attempts 4, in-process-attempts 3, in-process-base-backoff 200ms, in-process-max-backoff 2s
+  ConsumerMetrics  counters rewards.consumer.messages{topic,outcome=applied|duplicate|retried|dead_lettered|deferred}, rewards.consumer.inprocess.retries
+  ConsumerFaultInjector  test seam afterEffectBeforeAck(record); no prod bean
+  DlqReplayer.replayAll(pollTimeout) -> Result(replayed, byReason)  snapshot replay to x-original-topic, group rewards-dlq-replay; DlqReplayRunner when rewards.dlq.replay=true (make replay-dlq)
+  MessagingConfig  beans above + DefaultErrorHandler(FixedBackOff 1s, unlimited: only for routing failures) + NewTopic beans (4 card topics, rewards.events.v1 3p)
 ```
-**S10 contract:** call `handle`, ack on APPLIED/DUPLICATE, retry topic on OUT_OF_ORDER, DLQ on ILLEGAL; `IllegalArgumentException` (unknown type) = poison -> DLQ; any other exception = transient -> in-process retry. The handler is not yet a Spring bean: S10 must wire it (repositories/services are plain objects, as in the tests).
+**Consumer contract (S10, done):** ack on APPLIED/DUPLICATE; OUT_OF_ORDER -> retry topic; ILLEGAL -> DLQ; unparseable/schema-invalid/unknown type -> DLQ (POISON); other exception -> 3 in-process attempts with backoff -> retry topic (TRANSIENT).
+**S11 hook:** the handler already appends CoinsCredited/CoinsClawedBack to `outbox` (topic rewards.events.v1, key userId); S11 publishes them.
 
 ## DB / Flyway
 rewards: V001 (outbox, processed_messages, idempotency_keys), V002 (full rewards schema), V003 (3 seed rules: travel-5x, base-1x, welcome-bonus). No new migration in S9. booking/payment: V001 only.
@@ -66,13 +81,14 @@ Seed outcomes at clock 2026-06-15: AIRLINE 20,000p -> 10 coins; DINING 50,000p -
 Topic `rewards.events.v1`; envelope eventId = Ids.newId(clock), aggregateType "coin_wallet", aggregateId = userId (Kafka key), correlationId = externalTxnId, causationId = incoming card event id, producer "rewards-service"; outbox.payload = full envelope JSON.
 
 ## Kafka topics
-`card.transactions.v1` (6p), `.retry.5s` (6p), `.retry.1m` (6p), `.dlq` (1p), created by `KafkaTopics.ensureExist` in spend-simulator. `rewards.events.v1` is named in `RewardsEventTypes` but no topic-creation code exists yet (S11). No consumer yet (S10).
+Names in events-contract `CardTransactionTopics` (MAIN, RETRY_5S, RETRY_1M, DLQ). `card.transactions.v1` (6p), `card.transactions.retry.5s` (6p), `card.transactions.retry.1m` (6p), `card.transactions.dlq` (1p), `rewards.events.v1` (3p, no publisher yet: S11). Created by rewards-service NewTopic beans and by spend-simulator's `KafkaTopics.ensureExist`. Consumer group `rewards-service`; DLQ replay group `rewards-dlq-replay`. Headers: docs/event-contracts.md.
 
 ## Infra (docker-compose)
-postgres:16 host 5433 (rewards_db, booking_db, payment_db); redis 6379; kafka (apache/kafka:3.9.0) localhost:9092 / kafka:19092; kafka-ui http://localhost:8090. Make targets: up, down, reset, logs, ps, build, test, verify, verify-env.
+postgres:16 host 5433 (rewards_db, booking_db, payment_db); redis 6379; kafka (apache/kafka:3.9.0) localhost:9092 / kafka:19092; kafka-ui http://localhost:8090. Make targets: up, down, reset, logs, ps, build, test, verify, verify-env, simulate (ARGS="..."), replay-dlq. rewards-service env: DB_URL, DB_USER, DB_PASSWORD, KAFKA_BOOTSTRAP_SERVERS (default localhost:9092).
 
 ## Tests (Maven's own "Tests run" line is the truth)
-Verified 2026-12-12 (handoff audit, `mvn -B verify` green): platform-commons 42, events-contract 17, rewards-service 119, booking-service 2, payment-simulator 2, spend-simulator 12 = 194.
+Verified 2026-12-12 after S10, `mvn -B verify` green: platform-commons 42, events-contract 17, rewards-service 152, booking-service 2, payment-simulator 2, spend-simulator 12 = 227.
+S10 added: RetryRoutingTest 10, BackoffTest 5, CardTransactionProcessorTest 10, CardTransactionConsumerIntegrationTest 8 (Testcontainers Kafka cp-kafka:7.6.1 + Postgres, ~40s).
 
 ## Known issues / TODOs
 - Rule windows and cap periods use processing time (Clock), not the event's occurred_at; replaying history is judged by today's rules.
@@ -80,5 +96,6 @@ Verified 2026-12-12 (handoff audit, `mvn -B verify` green): platform-commons 42,
 - Simulator user ids are random; the S12/S13 demo needs the simulator to emit events for a known registered user (add a --user-ids flag then).
 - platform-commons is a dependency of rewards-service only; booking-service/payment-simulator need it (and a JdbcClientConfig) when they start writing repositories.
 - Kafka test image (cp-kafka) differs from the compose image (apache/kafka); intentional, documented in kafka-fundamentals.md.
-- EventSchemaValidator is not wired into the producer or any consumer.
+- EventSchemaValidator is wired into the rewards consumer, not into the simulator (producer).
+- Consumer under a DB outage: each attempt can block for Hikari's 30s connection timeout; 100-record batches can then exceed max.poll.interval.ms -> rebalance + redelivery (safe, noisy). See docs/notes/consumer-reliability.md.
 - Spring Boot 3.5.0 pinned.
