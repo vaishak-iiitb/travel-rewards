@@ -17,9 +17,9 @@ public class HttpRewardsClient implements RewardsClient {
     }
 
     @Override
-    public RemoteResult<Reservation> reserve(UUID userId, long coins, String bookingRef, String idempotencyKey) {
+    public RemoteResult<Reservation> reserve(UUID userId, long coins, String bookingRef, int ttlSeconds, String idempotencyKey) {
         return http.post("reserve", "/internal/reservations",
-                Map.of("user_id", userId, "amount", coins, "booking_ref", bookingRef),
+                Map.of("user_id", userId, "amount", coins, "booking_ref", bookingRef, "ttl_seconds", ttlSeconds),
                 ResilientHttp.headers(tokens.token(), idempotencyKey), HttpRewardsClient::reservation);
     }
 

@@ -85,6 +85,7 @@ Follows the plan's order, with the MVP cut line from HANDOFF 5.1:
 | S18 | `session-18` | POST/GET /api/bookings: 202 accepted-then-async, IdempotentExecutor per user, coin pre-check (fail-open, skipped on replay), owner-only reads with saga timeline, keyset history, user-JWT validation with the rewards public key. Separate fix: RequestHasher and java.time (`e8fa4b5`) |
 | S19 | `session-19` | Saga state machine (pure transition table), DB-driven orchestrator: version+lease claim, step outside tx, version-guarded record, compensation in reverse, pivot semantics, backoff, append-only step log, recovery runner. Fake steps only |
 | S20 | `session-20` | RewardsClient/PaymentClient ports + REST adapters behind Resilience4j retry/breaker/bulkhead, Ok/Rejected/Unavailable(maybeExecuted) classification, attempt-independent keys, WireMock tests. Prerequisite in rewards: release by booking_ref with tombstones, EXPIRED = released (`1cc661b`) |
+| S21 | `session-21` | Real saga steps S1-S5: hold, reserve coins (TTL), authorize (extends hold first), pivot = confirm hold + PNR under savepoint + tickets in one tx; compensations release/void by reference. Tests on Postgres incl. 20-way PNR collision race |
 
 ## Blockers
 None.

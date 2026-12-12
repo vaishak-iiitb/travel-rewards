@@ -135,7 +135,7 @@ class ResilientClientsTest {
         wm.stubFor(post(urlEqualTo("/internal/reservations")).inScenario("busy").whenScenarioStateIs("ok")
                 .willReturn(aResponse().withStatus(201).withBody(reservationJson())));
 
-        RemoteResult<RewardsClient.Reservation> r = rewards(FAST).reserve(UUID.randomUUID(), 30, "bk-3", "saga-3-reserve");
+        RemoteResult<RewardsClient.Reservation> r = rewards(FAST).reserve(UUID.randomUUID(), 30, "bk-3", 3600, "saga-3-reserve");
 
         assertThat(r).isEqualTo(new RemoteResult.Ok<>(new RewardsClient.Reservation(RESERVATION_ID, "RESERVED", 30)));
         assertThat(keys(wm.findAll(postRequestedFor(urlEqualTo("/internal/reservations"))))).containsExactly("saga-3-reserve");
@@ -150,7 +150,7 @@ class ResilientClientsTest {
         ResilientHttp http = http("rewards", FAST);
         RewardsClient client = new HttpRewardsClient(http, issuer());
         for (int i = 0; i < 10; i++) {
-            assertThat(client.reserve(UUID.randomUUID(), 30, "bk-4", "k4-" + i))
+            assertThat(client.reserve(UUID.randomUUID(), 30, "bk-4", 3600, "k4-" + i))
                     .isEqualTo(new RemoteResult.Rejected<>(409, "INSUFFICIENT_BALANCE", "only 3 available"));
         }
         assertThat(wm.findAll(postRequestedFor(urlEqualTo("/internal/reservations")))).hasSize(10);
@@ -248,7 +248,7 @@ class ResilientClientsTest {
             Thread.sleep(200); // payment's two slots are now busy for ~1.5 s
             long start = System.nanoTime();
             for (int i = 0; i < 5; i++) {
-                assertThat(rew.reserve(UUID.randomUUID(), 30, "bk-r" + i, "kr" + i)).isInstanceOf(RemoteResult.Ok.class);
+                assertThat(rew.reserve(UUID.randomUUID(), 30, "bk-r" + i, 3600, "kr" + i)).isInstanceOf(RemoteResult.Ok.class);
             }
             assertThat(Duration.ofNanos(System.nanoTime() - start)).as("rewards unaffected").isLessThan(Duration.ofMillis(1000));
 

@@ -10,7 +10,8 @@ public interface RewardsClient {
     /** outcome: RELEASED, ALREADY_RELEASED or NOTHING_TO_RELEASE (all mean "no coins held for this booking"). */
     record Release(String outcome) {}
 
-    RemoteResult<Reservation> reserve(UUID userId, long coins, String bookingRef, String idempotencyKey);
+    /** {@code ttlSeconds}: how long rewards keeps the coins reserved (30..3600). */
+    RemoteResult<Reservation> reserve(UUID userId, long coins, String bookingRef, int ttlSeconds, String idempotencyKey);
 
     RemoteResult<Reservation> commit(UUID reservationId, String idempotencyKey);
 

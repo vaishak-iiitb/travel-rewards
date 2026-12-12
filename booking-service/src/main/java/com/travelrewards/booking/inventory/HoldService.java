@@ -101,6 +101,11 @@ public class HoldService {
         });
     }
 
+    /** The booking's hold, whatever its state (compensation may not know the hold id). */
+    public Optional<Hold> findByBooking(UUID bookingId) {
+        return holds.findByBooking(bookingId);
+    }
+
     public Hold get(UUID holdId) {
         return holds.find(holdId).orElseThrow(() -> NotFoundException.of("hold", holdId));
     }
