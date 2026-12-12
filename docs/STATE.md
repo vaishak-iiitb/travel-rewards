@@ -1,4 +1,4 @@
-# STATE.md (after S16)
+# STATE.md (after S17)
 
 Docs: docs/blueprint.md (architecture/ADRs/DDL), docs/BUILD_PLAN.md (sessions), docs/HANDOFF.md (brief), docs/HANDOFF_AUDIT.md (audit).
 
@@ -125,6 +125,8 @@ inventory/ (S16) HoldStatus {ACTIVE, CONFIRMED, RELEASED, EXPIRED}; Hold(id, far
          HoldRepository: tryInsert (ON CONFLICT booking_id DO NOTHING), confirm(id, now) (ACTIVE and expires_at > now), endActive(id, target) RETURNING, extend (LEAST hard cap), expireDue(now, limit) (SKIP LOCKED)
          HoldService(holds, buckets, Clock, ttl 10m, hardCap 15m, DataSource): create(bookingId, bucketId, qty) (idempotent per booking; 409 SOLD_OUT / HOLD_CONFLICT), confirm -> boolean, release -> boolean, extend -> Optional<Instant>, expireDue(limit) -> List<Hold> (for the S17 sweeper), get
          InventoryInvariant.violations() -> List<Violation> (invariant 1 as a query)
+jobs/    (S17) HoldSweeper(holds, batchSize, maxBatches, MeterRegistry).sweep() -> int: batches of expireDue until a short batch or maxBatches; metrics booking.holds.swept (counter), booking.holds.sweep.duration (timer)
+         BookingJobs (@EnableScheduling, iff booking.jobs.enabled, default true): sweeps every booking.hold.sweep-interval (5s), batch 100, max 20 batches; gauge booking.holds.active
 config/  BookingConfig: ZoneId bookingZone (booking.seed.zone, Asia/Kolkata), beans above; Seeding (ApplicationRunner + daily cron 00:15 IST) iff booking.seed.enabled (default true; tests set false)
 ```
 Env: DB_URL/DB_USER/DB_PASSWORD, REDIS_HOST/REDIS_PORT. Docs: docs/api/booking-search.md, docs/notes/search-and-caching.md, ADR-17, ADR-26.
@@ -143,7 +145,8 @@ Names in events-contract `CardTransactionTopics` (MAIN, RETRY_5S, RETRY_1M, DLQ)
 postgres:16 host 5433 (rewards_db, booking_db, payment_db); redis 6379; kafka (apache/kafka:3.9.0) localhost:9092 / kafka:19092; kafka-ui http://localhost:8090. Make targets: up, down, reset, logs, ps, build, test, verify, verify-env, simulate (ARGS="...", incl. --user-ids=<uuid>,...), replay-dlq, keys (scripts/gen-keys.sh -> ops/keys, gitignored). rewards-service env: DB_URL, DB_USER, DB_PASSWORD, KAFKA_BOOTSTRAP_SERVERS (default localhost:9092), REDIS_HOST/REDIS_PORT, AUTH_KEYS_DIR (default ops/keys), AUTH_DEV_GENERATE_KEYS (default false). JSON over HTTP is snake_case, nulls omitted.
 
 ## Tests (Maven's own "Tests run" line is the truth)
-Verified 2026-12-13 after S16, `mvn -B verify` green: platform-commons 69, events-contract 18, rewards-service 188, booking-service 29, payment-simulator 37, spend-simulator 14 = 355.
+Verified 2026-12-13 after S17, `mvn -B verify` green: platform-commons 69, events-contract 18, rewards-service 188, booking-service 34, payment-simulator 37, spend-simulator 14 = 360.
+S17 added: HoldExpiryTest 5 (fake-clock expiry, extend, batch limit, 8 concurrent sweepers on 600 holds, expiry-vs-confirm race x1000).
 S16 added: HoldServiceTest 8 (500 concurrent holds on 30 seats, Hikari 50, CyclicBarrier 50).
 S15 added: FlightSeederTest 4 (incl. EXPLAIN index check), FlightSearchIntegrationTest 8, SingleFlightTest 3, SearchCacheFailOpenTest 1, TtlJitterTest 3.
 S14 added: PaymentTransitionsTest 17, PaymentApiIntegrationTest 15, PaymentWebhookIntegrationTest 3.
@@ -155,7 +158,9 @@ S10 added: RetryRoutingTest 10, BackoffTest 5, CardTransactionProcessorTest 10, 
 - Rule windows and cap periods use processing time (Clock), not the event's occurred_at; replaying history is judged by today's rules.
 - Earn amount comes from the AUTHORIZED event's stored amount; a CLEARED with a different amount is not applied.
 - idempotency_keys rows are never cleaned up (blueprint: 24-72h TTL); add a job in S24/S25.
-- IdempotentExecutor suits local-DB actions only; booking's saga (remote calls) needs a stored-phase variant (S17).
+- IdempotentExecutor suits local-DB actions only; booking's saga (remote calls) needs a stored-phase variant (S18/S19).
+- Spring's JdkClientHttpRequestFactory reports a read timeout as ResourceAccessException or a bare CancellationException (fix 22dccde); S20's clients must treat both as an ambiguous timeout.
+- Hold expiry lags by up to one sweep interval (5s) past expires_at; confirm refuses at expires_at regardless, so the lag only delays seats returning to sale.
 - Flake seen once (2026-12-13): a Testcontainers Postgres connection failed during SSL setup at container start (OutboxPublisherTest.setUp); the rerun passed. Watch for recurrence.
 - booking and payment rely on Boot's auto-configured JdbcClient (rewards defines its own bean). Booking has no auth yet: S18 adds the user-JWT chain (validate with the rewards user public key).
 - Search stampede guard is per JVM; schedules are IST-only.

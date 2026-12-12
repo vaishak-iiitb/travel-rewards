@@ -26,6 +26,11 @@ booking:
   hold:
     ttl: 10m                 # ADR-18: a hold lives 10 min...
     hard-cap: 15m            # ...and the saga can extend it to at most 15 min while payment is in flight
+    sweep-interval: 5s       # expiry lag: a due hold's seats come back within about this long
+    sweep-batch: 100         # one transaction per batch (SKIP LOCKED)
+    sweep-max-batches: 20
+  jobs:
+    enabled: true
   search:
     cache-ttl: 45s           # +/- jitter, see search-and-caching.md
     cache-ttl-jitter: 15s

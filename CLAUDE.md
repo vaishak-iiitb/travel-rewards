@@ -56,7 +56,7 @@ Maven multi-module monorepo (ADR-28), Java 21, Spring Boot 3.5.0 parent as the B
   - `api`: user reads (keyset-paginated) and the internal reservation endpoints for the saga, behind `IdempotentExecutor`.
   - `txn`: the card transaction state machine. `TxnTransitions.decide` is pure. `CardTransactionEventHandler.handle` runs one DB transaction: state transition, then earn or clawback, then an outbox event.
 - `payment-simulator` (payment_db): a simulated card gateway: authorize/capture/void/refund with Idempotency-Key, and runtime chaos knobs at `/admin/chaos` (see `docs/api/payments.md`).
-- `booking-service` (booking_db): flight schedules seeded into 90 days of instances and fare buckets, and public search behind a Redis cache-aside (`docs/api/booking-search.md`). Holds and the saga come next.
+- `booking-service` (booking_db): flight schedules seeded into 90 days of instances and fare buckets, and public search behind a Redis cache-aside (`docs/api/booking-search.md`); seat holds with a conditional-decrement counter (`inventory`) and a SKIP LOCKED expiry sweeper (`jobs`). The booking API and saga come next.
 - `spend-simulator`: a seeded, deterministic CLI that generates events and creates the Kafka topics.
 
 Data flow: spend-simulator -> Kafka `card.transactions.v1` -> rewards consumer (`messaging`) -> handler -> ledger/wallet + outbox -> outbox publisher (`jobs`) -> `rewards.events.v1`. The REST API is JWT-protected (`auth`): user tokens for `/api/**`, service tokens for `/internal/**`.
