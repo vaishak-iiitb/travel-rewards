@@ -1,0 +1,90 @@
+package com.travelrewards.booking.config;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.travelrewards.booking.cache.SearchCache;
+import com.travelrewards.booking.flights.FareTemplate;
+import com.travelrewards.booking.flights.FlightSearchRepository;
+import com.travelrewards.booking.flights.FlightSearchService;
+import com.travelrewards.booking.flights.FlightSeeder;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.random.RandomGenerator;
+import javax.sql.DataSource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.annotation.Scheduled;
+
+@Configuration
+public class BookingConfig {
+
+    private static final Logger log = LoggerFactory.getLogger(BookingConfig.class);
+
+    @Bean
+    ZoneId bookingZone(@Value("${booking.seed.zone:Asia/Kolkata}") String zone) {
+        return ZoneId.of(zone);
+    }
+
+    @Bean
+    FlightSeeder flightSeeder(JdbcClient jdbc, DataSource dataSource, Clock clock, ZoneId bookingZone) {
+        return new FlightSeeder(jdbc, dataSource, clock, bookingZone, FareTemplate.DEFAULT);
+    }
+
+    @Bean
+    FlightSearchRepository flightSearchRepository(JdbcClient jdbc) {
+        return new FlightSearchRepository(jdbc);
+    }
+
+    @Bean
+    SearchCache searchCache(StringRedisTemplate redis, ObjectMapper mapper, MeterRegistry meters) {
+        return new SearchCache(redis, mapper, meters);
+    }
+
+    @Bean
+    FlightSearchService flightSearchService(FlightSearchRepository repo, SearchCache cache, Clock clock, ZoneId bookingZone,
+                                            @Value("${booking.search.cache-ttl:45s}") Duration ttl,
+                                            @Value("${booking.search.cache-ttl-jitter:15s}") Duration jitter) {
+        return new FlightSearchService(repo, cache, clock, bookingZone, ttl, jitter, RandomGenerator.getDefault());
+    }
+
+    /** Seeds on startup and rolls the window forward daily. Off in tests that seed explicitly. */
+    @Configuration
+    @EnableScheduling
+    @ConditionalOnProperty(name = "booking.seed.enabled", havingValue = "true", matchIfMissing = true)
+    static class Seeding {
+
+        private final FlightSeeder seeder;
+        private final Clock clock;
+        private final ZoneId zone;
+        private final int days;
+
+        Seeding(FlightSeeder seeder, Clock clock, ZoneId bookingZone, @Value("${booking.seed.days:90}") int days) {
+            this.seeder = seeder;
+            this.clock = clock;
+            this.zone = bookingZone;
+            this.days = days;
+        }
+
+        @Bean
+        ApplicationRunner seedOnStartup() {
+            return args -> seedWindow();
+        }
+
+        @Scheduled(cron = "${booking.seed.cron:0 15 0 * * *}", zone = "${booking.seed.zone:Asia/Kolkata}")
+        void seedWindow() {
+            FlightSeeder.Result r = seeder.seed(LocalDate.now(clock.withZone(zone)), days);
+            log.info("flight seeder: {} instances and {} fare buckets created for the next {} days",
+                    r.instancesCreated(), r.bucketsCreated(), days);
+        }
+    }
+}

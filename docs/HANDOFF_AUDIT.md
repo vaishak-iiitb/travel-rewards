@@ -79,6 +79,7 @@ Follows the plan's order, with the MVP cut line from HANDOFF 5.1:
 | S12 | `session-12` | RS256 JWT auth, refresh rotation with reuse detection, Redis denylist, service-token chain, ProblemDetail 401/422. Key files via `make keys` (never committed) |
 | S13 | `session-13` | Rewards REST API (wallet, lots, statement, transactions; keyset cursors), internal reserve/commit/release with Idempotency-Key, OpenAPI, Bruno collection, demo script. Separate fix: commit past TTL (`eedfc13`) |
 | S14 | `session-14` | Payment simulator: auth/capture/void/refund state machine, Idempotency-Key, void-by-reference tombstones, seeded chaos (503, decline, dropped response, duplicate webhooks), outbox webhooks |
+| S15 | `session-15` | Booking schema (blueprint 5.6), idempotent 90-day flight seeder, search with Redis cache-aside (TTL jitter, single-flight, fail-open), EXPLAIN index check |
 
 ## Blockers
 None.

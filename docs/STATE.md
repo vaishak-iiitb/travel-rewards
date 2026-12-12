@@ -1,4 +1,4 @@
-# STATE.md (after S14)
+# STATE.md (after S15)
 
 Docs: docs/blueprint.md (architecture/ADRs/DDL), docs/BUILD_PLAN.md (sessions), docs/HANDOFF.md (brief), docs/HANDOFF_AUDIT.md (audit).
 
@@ -6,7 +6,7 @@ Docs: docs/blueprint.md (architecture/ADRs/DDL), docs/BUILD_PLAN.md (sessions), 
 - platform-commons   Spring-context/web/jdbc library                                   package com.travelrewards.commons
 - events-contract    Event envelope, payloads, schema validation (S8, extended S9)     package com.travelrewards.events
 - rewards-service    Spring Boot :8081, DB rewards_db (ledger, wallet, reservations, rules, txn state machine) package com.travelrewards.rewards
-- booking-service    Spring Boot :8082, DB booking_db (V001 only; no platform-commons dependency yet)  package com.travelrewards.booking
+- booking-service    Spring Boot :8082, DB booking_db: flight search (S15); holds/saga next     package com.travelrewards.booking
 - payment-simulator  Spring Boot :8083, DB payment_db: simulated card gateway (S14)     package com.travelrewards.payment
 - spend-simulator    CLI: generates + publishes card-txn events to Kafka                package com.travelrewards.spend
 
@@ -111,8 +111,21 @@ webhook/ WebhookSender (OutboxSender over RestClient, Webhook-Id header, duplica
 ```
 Env: DB_URL/DB_USER/DB_PASSWORD, PAYMENT_API_KEY, PAYMENT_WEBHOOK_URL. Depends on platform-commons now. Docs: docs/api/payments.md, docs/notes/payments-domain.md, ADR-19.
 
+## booking-service (com.travelrewards.booking) (S15)
+```
+flights/ FareTemplate.DEFAULT (ECONOMY Q30 x1.0 / M40 x1.4 / Y50 x2.0, PREMIUM_ECONOMY W18 x2.5, BUSINESS J12 x5; base = Rs35/min rounded to Rs10)
+         FlightSeeder(JdbcClient, DataSource, Clock, ZoneId, fares).seed(from, days) -> Result(instancesCreated, bucketsCreated)  idempotent (ON CONFLICT DO NOTHING; never resets seats)
+         FlightSearchRepository.find(origin, destination, from, to, cabin) -> List<FareRow>   (SQL constant used by the EXPLAIN test)
+         FlightSearchService.search(Query(origin, destination, date, cabin, passengers, Sort{PRICE,DEPARTURE,DURATION}, page, size)) -> Results(items: FlightOffer[fares: FareOption], page, size, total_results)
+           cache-aside key search:v1:{o}:{d}:{date}:{cabin}; ttl 45s +/- 15s jitter; SingleFlight per key; pax/departed/sort/page applied after cache
+         FlightSearchController GET /api/flights/search (public): 422 SAME_ORIGIN_AND_DESTINATION / INVALID_CABIN / INVALID_SORT / DATE_OUT_OF_RANGE / VALIDATION_FAILED
+cache/   SingleFlight<T>.run(key, loader); SearchCache (StringRedisTemplate, fail-open, metric booking.search.cache{result=hit|miss|error})
+config/  BookingConfig: ZoneId bookingZone (booking.seed.zone, Asia/Kolkata), beans above; Seeding (ApplicationRunner + daily cron 00:15 IST) iff booking.seed.enabled (default true; tests set false)
+```
+Env: DB_URL/DB_USER/DB_PASSWORD, REDIS_HOST/REDIS_PORT. Docs: docs/api/booking-search.md, docs/notes/search-and-caching.md, ADR-17, ADR-26.
+
 ## DB / Flyway
-rewards: V001 (outbox, processed_messages, idempotency_keys), V002 (full rewards schema), V003 (3 seed rules: travel-5x, base-1x, welcome-bonus), V004 (refresh_tokens: family_id, token_hash UNIQUE, status ACTIVE/ROTATED/REVOKED), V005 (keyset indexes ledger_entries(account_id, id), card_transactions(user_id, authorized_at DESC, id DESC), earn_decisions(card_transaction_id); drops the two indexes they replace). payment: V001, V002 (payments: merchant_ref UNIQUE, status CHECK, decline_code iff DECLINED; voided_references tombstones). booking: V001 only.
+rewards: V001 (outbox, processed_messages, idempotency_keys), V002 (full rewards schema), V003 (3 seed rules: travel-5x, base-1x, welcome-bonus), V004 (refresh_tokens: family_id, token_hash UNIQUE, status ACTIVE/ROTATED/REVOKED), V005 (keyset indexes ledger_entries(account_id, id), card_transactions(user_id, authorized_at DESC, id DESC), earn_decisions(card_transaction_id); drops the two indexes they replace). payment: V001, V002 (payments: merchant_ref UNIQUE, status CHECK, decline_code iff DECLINED; voided_references tombstones). booking: V001, V002 (full blueprint 5.6 schema: flight_schedules/instances, fare_buckets, bookings, holds, passengers, tickets, saga_instances, saga_step_log, payment_attempts), V003 (14 TR schedules with fixed UUIDs).
 Seed outcomes at clock 2026-06-15: AIRLINE 20,000p -> 10 coins; DINING 50,000p -> 105; GROCERY 10,000p -> 1; GROCERY 99p -> 0.
 
 ## Outbox events produced (S9; published to Kafka by S11)
@@ -125,7 +138,8 @@ Names in events-contract `CardTransactionTopics` (MAIN, RETRY_5S, RETRY_1M, DLQ)
 postgres:16 host 5433 (rewards_db, booking_db, payment_db); redis 6379; kafka (apache/kafka:3.9.0) localhost:9092 / kafka:19092; kafka-ui http://localhost:8090. Make targets: up, down, reset, logs, ps, build, test, verify, verify-env, simulate (ARGS="...", incl. --user-ids=<uuid>,...), replay-dlq, keys (scripts/gen-keys.sh -> ops/keys, gitignored). rewards-service env: DB_URL, DB_USER, DB_PASSWORD, KAFKA_BOOTSTRAP_SERVERS (default localhost:9092), REDIS_HOST/REDIS_PORT, AUTH_KEYS_DIR (default ops/keys), AUTH_DEV_GENERATE_KEYS (default false). JSON over HTTP is snake_case, nulls omitted.
 
 ## Tests (Maven's own "Tests run" line is the truth)
-Verified 2026-12-13 after S14, `mvn -B verify` green: platform-commons 69, events-contract 18, rewards-service 188, booking-service 2, payment-simulator 37, spend-simulator 14 = 328.
+Verified 2026-12-13 after S15, `mvn -B verify` green: platform-commons 69, events-contract 18, rewards-service 188, booking-service 21, payment-simulator 37, spend-simulator 14 = 347.
+S15 added: FlightSeederTest 4 (incl. EXPLAIN index check), FlightSearchIntegrationTest 8, SingleFlightTest 3, SearchCacheFailOpenTest 1, TtlJitterTest 3.
 S14 added: PaymentTransitionsTest 17, PaymentApiIntegrationTest 15, PaymentWebhookIntegrationTest 3.
 S13 added: RewardsApiIntegrationTest 12 (HTTP + Postgres + Redis), IdempotentExecutorTest 7, ReservationServiceTest +1 (expired commit), SpendEventSequenceGeneratorTest +2 (--user-ids).
 S12 added: AuthIntegrationTest 13 (Postgres + Redis containers, MutableClock), JwtSupportTest 7, GlobalExceptionHandlerTest 5. Tests use auth.dev-generate-keys=true (src/test/resources/config/application.yml).
@@ -137,7 +151,8 @@ S10 added: RetryRoutingTest 10, BackoffTest 5, CardTransactionProcessorTest 10, 
 - idempotency_keys rows are never cleaned up (blueprint: 24-72h TTL); add a job in S24/S25.
 - IdempotentExecutor suits local-DB actions only; booking's saga (remote calls) needs a stored-phase variant (S17).
 - Flake seen once (2026-12-13): a Testcontainers Postgres connection failed during SSL setup at container start (OutboxPublisherTest.setUp); the rerun passed. Watch for recurrence.
-- booking-service does not depend on platform-commons yet (rewards and payment do); add it in S15. payment relies on Boot's auto-configured JdbcClient.
+- booking and payment rely on Boot's auto-configured JdbcClient (rewards defines its own bean). Booking has no auth yet: S18 adds the user-JWT chain (validate with the rewards user public key).
+- Search stampede guard is per JVM; schedules are IST-only.
 - Payment webhooks are unsigned (no HMAC); partial capture/refund not supported; void-by-reference tombstones never expire.
 - Kafka test image (cp-kafka) differs from the compose image (apache/kafka); intentional, documented in kafka-fundamentals.md.
 - EventSchemaValidator is wired into the rewards consumer, not into the simulator (producer).

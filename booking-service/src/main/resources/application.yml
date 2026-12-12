@@ -9,11 +9,31 @@ spring:
     password: ${DB_PASSWORD:postgres}
   flyway:
     enabled: true
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+    default-property-inclusion: non_null
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 300ms
+booking:
+  seed:
+    enabled: true            # expand schedules into flight instances on startup and daily
+    days: 90
+    zone: Asia/Kolkata       # all seeded airports are domestic India (IST)
+    cron: "0 15 0 * * *"     # daily, rolls the 90-day window forward
+  search:
+    cache-ttl: 45s           # +/- jitter, see search-and-caching.md
+    cache-ttl-jitter: 15s
 management:
+  health:
+    redis:
+      enabled: false         # the cache fails open; Redis down must not make the service unhealthy
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
   endpoint:
     health:
       probes:
