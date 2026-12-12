@@ -1,4 +1,4 @@
-# STATE.md (after S19)
+# STATE.md (after S20)
 
 Docs: docs/blueprint.md (architecture/ADRs/DDL), docs/BUILD_PLAN.md (sessions), docs/HANDOFF.md (brief), docs/HANDOFF_AUDIT.md (audit).
 
@@ -45,7 +45,7 @@ config/   JdbcClientConfig (JdbcClient bean)
 ledger/   Journal, Entry, LedgerAccount(+Repository: userCoinsAccount(userId), systemAccount(code,type)), LedgerService.post/tryPost(Journal) idempotent by (source_type, source_id)
 wallet/   WalletRepository (lockForUpdate, find, increment/decrement/move...), CoinLotRepository, CoinReservationRepository, CoinLotAllocationRepository,
           WalletService.credit(userId, coins, expiresAt, sourceType, sourceId) -> journalId ; walletOf(userId)
-          ReservationService.reserve(userId, amount, bookingRef, expiresAt) / commit(reservationId) / release(reservationId) / expire(reservationId)->boolean (S11) / clawback(userId, requested, sourceId) -> ClawbackResult(userId, requested, clawedBack, shortfall)
+          ReservationService.reserve(userId, amount, bookingRef, expiresAt) (S20: per-ref advisory lock, 409 BOOKING_REF_RELEASED if tombstoned) / commit(reservationId) / release(reservationId) (EXPIRED = no-op since S20) / releaseByBookingRef(ref) -> ReleaseByRefResult(RELEASED|ALREADY_RELEASED|NOTHING_TO_RELEASE + tombstone) (S20) / expire(reservationId)->boolean (S11) / clawback(userId, requested, sourceId) -> ClawbackResult(userId, requested, clawedBack, shortfall)
           every status change: lock wallet row, RE-READ reservation, guarded transition, then post (fix bb8e3c1)
           commit refuses now >= expires_at with 409 RESERVATION_EXPIRED (fix eedfc13); CoinReservationRepository.findOptional(id)
 rules/    RewardRule, Condition(s), Operator, sealed RewardAction {RateBps(bps), FlatCoins(n)}, RuleEngine(Supplier<List<RewardRule>>, RewardCapUsageRepository, Clock).evaluate(TxnContext, userId) -> EarnDecision(totalCoins, List<RuleContribution(ruleId, ruleVersion, coins)>),
@@ -130,6 +130,13 @@ jobs/    (S17) HoldSweeper(holds, batchSize, maxBatches, MeterRegistry).sweep() 
 auth/    (S18) AuthProperties(keysDir ops/keys, devGenerateKeys, issuer travel-rewards, audience travel-rewards-api); UserTokenKeys.load (user-jwt-public.pem only; dev mode = ephemeral pair)
          SecurityConfig: JwtDecoder userJwtDecoder (JwtSupport.decoder, no denylist); one chain: GET /api/flights/search + health/info + api-docs public, rest SCOPE_user; ProblemAuthHandlers (copy of rewards')
 rewards/ (S18) RewardsWalletClient.availableCoins(userToken) -> OptionalLong; HttpRewardsWalletClient (GET {booking.rewards.base-url}/api/wallet, forwards the user token, connect 500ms / read 1500ms; 401 -> UnauthorizedException; anything else -> empty + counter booking.rewards.wallet.unavailable)
+clients/ (S20) RemoteResult<T> = Ok(value) | Rejected(status, errorCode, detail) | Unavailable(reason, maybeExecuted)
+         ResilientHttp(name, baseUrl, ResilienceSettings, mapper, meters).post(op, path, body, headers, parse, okStatuses...): Retry(CircuitBreaker(Bulkhead(call))), Resilience4j 2.3.0;
+           retries 5xx/408/429/I-O/IDEMPOTENCY_KEY_IN_PROGRESS only; 4xx -> Rejected (not retried, not counted); HTTP/1.1; maybeExecuted sticky across attempts; metrics booking.client.call{client,op,result}, booking.client.breaker.transition{client,to}
+         ResilienceSettings.defaults(): connect 500ms, read 2s, 3 attempts from 100ms x2 jitter 0.5, breaker 20/10/50%/10s, bulkhead 10 + 50ms wait
+         RewardsClient (reserve, commit, releaseByBookingRef) / HttpRewardsClient (ServiceTokenIssuer: iss booking-service, aud rewards-service, scope rewards:reserve)
+         PaymentClient (authorize: 402 -> Ok(DECLINED), capture, voidByReference) / HttpPaymentClient (Bearer booking.payment.api-key)
+auth/    (S20) ServiceTokenKeys.load (service-jwt-private.pem + public; dev mode ephemeral)
 saga/    (S19) BookingStep {HOLD_INVENTORY, RESERVE_COINS, AUTHORIZE_PAYMENT (COMPENSABLE), ISSUE_TICKET (PIVOT), COMMIT_COINS, CAPTURE_PAYMENT (RETRIABLE)}; StepKind
          SagaState: STARTED, INVENTORY_HELD, COINS_RESERVED, PAYMENT_AUTHORIZED, TICKETED, COINS_COMMITTED, CONFIRMED | COMPENSATING_PAYMENT, COMPENSATING_COINS, COMPENSATING_INVENTORY, COMPENSATED (step(), direction(), terminal())
          SagaTransitions.next(state, Event{DONE, FAILED, EXHAUSTED}) pure: FAILED -> compensate from previous step; EXHAUSTED (compensable only) -> compensate this step too; illegal after pivot / while compensating
@@ -147,10 +154,10 @@ bookings/ (S18) BookingStatus {PENDING, CONFIRMED, FAILED, CANCELLED}; CreateBoo
          BookingController: POST /api/bookings (202 + Location; IdempotentExecutor scope "user:"+sub; coin pre-check via RewardsWalletClient outside the tx, skipped if executor.isCompleted; 409 INSUFFICIENT_COINS), GET /api/bookings/{id}, GET /api/bookings?limit&cursor
 config/  BookingConfig: ZoneId bookingZone (booking.seed.zone, Asia/Kolkata), beans above; Seeding (ApplicationRunner + daily cron 00:15 IST) iff booking.seed.enabled (default true; tests set false)
 ```
-Env: DB_URL/DB_USER/DB_PASSWORD, REDIS_HOST/REDIS_PORT, AUTH_KEYS_DIR, REWARDS_BASE_URL. Docs: docs/api/booking-search.md, docs/api/booking.md, notes search-and-caching / inventory-concurrency / hold-expiry / api-idempotency, ADR-17, ADR-18, ADR-26. Demo: scripts/demo-booking.sh.
+Env: DB_URL/DB_USER/DB_PASSWORD, REDIS_HOST/REDIS_PORT, AUTH_KEYS_DIR (user public + service key pair), REWARDS_BASE_URL, PAYMENT_BASE_URL, PAYMENT_API_KEY. Docs: docs/api/booking-search.md, docs/api/booking.md, notes search-and-caching / inventory-concurrency / hold-expiry / api-idempotency, ADR-17, ADR-18, ADR-26. Demo: scripts/demo-booking.sh.
 
 ## DB / Flyway
-rewards: V001 (outbox, processed_messages, idempotency_keys), V002 (full rewards schema), V003 (3 seed rules: travel-5x, base-1x, welcome-bonus), V004 (refresh_tokens: family_id, token_hash UNIQUE, status ACTIVE/ROTATED/REVOKED), V005 (keyset indexes ledger_entries(account_id, id), card_transactions(user_id, authorized_at DESC, id DESC), earn_decisions(card_transaction_id); drops the two indexes they replace). payment: V001, V002 (payments: merchant_ref UNIQUE, status CHECK, decline_code iff DECLINED; voided_references tombstones). booking: V001, V002 (full blueprint 5.6 schema: flight_schedules/instances, fare_buckets, bookings, holds, passengers, tickets, saga_instances, saga_step_log, payment_attempts), V003 (14 TR schedules with fixed UUIDs), V004 (passengers.seq, UNIQUE (booking_id, seq), drops idx_passengers_booking), V005 (saga_state_known CHECK, step outcomes CHECK STARTED/SUCCEEDED/SKIPPED/FAILED/RETRYING, append-only trigger on saga_step_log, idx_saga_due over CONFIRMED/COMPENSATED).
+rewards: V001 (outbox, processed_messages, idempotency_keys), V002 (full rewards schema), V003 (3 seed rules: travel-5x, base-1x, welcome-bonus), V004 (refresh_tokens: family_id, token_hash UNIQUE, status ACTIVE/ROTATED/REVOKED), V005 (keyset indexes ledger_entries(account_id, id), card_transactions(user_id, authorized_at DESC, id DESC), earn_decisions(card_transaction_id); drops the two indexes they replace), V006 (released_booking_refs tombstones). payment: V001, V002 (payments: merchant_ref UNIQUE, status CHECK, decline_code iff DECLINED; voided_references tombstones). booking: V001, V002 (full blueprint 5.6 schema: flight_schedules/instances, fare_buckets, bookings, holds, passengers, tickets, saga_instances, saga_step_log, payment_attempts), V003 (14 TR schedules with fixed UUIDs), V004 (passengers.seq, UNIQUE (booking_id, seq), drops idx_passengers_booking), V005 (saga_state_known CHECK, step outcomes CHECK STARTED/SUCCEEDED/SKIPPED/FAILED/RETRYING, append-only trigger on saga_step_log, idx_saga_due over CONFIRMED/COMPENSATED).
 Seed outcomes at clock 2026-06-15: AIRLINE 20,000p -> 10 coins; DINING 50,000p -> 105; GROCERY 10,000p -> 1; GROCERY 99p -> 0.
 
 ## Outbox events produced (S9; published to Kafka by S11)
@@ -163,7 +170,8 @@ Names in events-contract `CardTransactionTopics` (MAIN, RETRY_5S, RETRY_1M, DLQ)
 postgres:16 host 5433 (rewards_db, booking_db, payment_db); redis 6379; kafka (apache/kafka:3.9.0) localhost:9092 / kafka:19092; kafka-ui http://localhost:8090. Make targets: up, down, reset, logs, ps, build, test, verify, verify-env, simulate (ARGS="...", incl. --user-ids=<uuid>,...), replay-dlq, keys (scripts/gen-keys.sh -> ops/keys, gitignored). rewards-service env: DB_URL, DB_USER, DB_PASSWORD, KAFKA_BOOTSTRAP_SERVERS (default localhost:9092), REDIS_HOST/REDIS_PORT, AUTH_KEYS_DIR (default ops/keys), AUTH_DEV_GENERATE_KEYS (default false). JSON over HTTP is snake_case, nulls omitted.
 
 ## Tests (Maven's own "Tests run" line is the truth)
-Verified 2026-12-13 after S19, `mvn -B verify` green: platform-commons 71, events-contract 18, rewards-service 188, booking-service 103, payment-simulator 37, spend-simulator 14 = 431.
+Verified 2026-12-13 after S20, `mvn -B verify` green: platform-commons 71, events-contract 18, rewards-service 194, booking-service 113, payment-simulator 37, spend-simulator 14 = 447.
+S20 added: ResilientClientsTest 10 (WireMock), ReservationServiceTest +5 (release by booking_ref, race x200), RewardsApiIntegrationTest +1.
 S19 added: SagaTransitionsTest 32 (29-row table), SagaBackoffTest 2, SagaOrchestratorTest 16 (fake steps, Postgres, Hikari 8 / barrier 8).
 S18 added: BookingApiIntegrationTest 15 (HTTP + Postgres + Redis, real RS256 tokens, fake wallet), HttpRewardsWalletClientTest 4 (JDK HttpServer stub), IdempotentExecutorTest +1 (isCompleted), RequestHasherTest +1 (java.time regression).
 S17 added: HoldExpiryTest 5 (fake-clock expiry, extend, batch limit, 8 concurrent sweepers on 600 holds, expiry-vs-confirm race x1000).
@@ -181,7 +189,7 @@ S10 added: RetryRoutingTest 10, BackoffTest 5, CardTransactionProcessorTest 10, 
 - IdempotentExecutor suits local-DB actions only; booking's saga (remote calls) needs a stored-phase variant (S19/S20). IdempotentExecutor.isCompleted lets a controller skip a remote pre-check on replay.
 - Booking validates user tokens without rewards' denylist: a logged-out token stays usable at booking for <= 15 min (coin bookings are re-checked by rewards; cash-only are not).
 - Bookings stay PENDING until the saga is wired with real steps (S21); the replayed 202 body is the original (PENDING) by design.
-- TODO S20: rewards release needs the reservation id (404 if unknown) and refuses EXPIRED (409 RESERVATION_NOT_RELEASABLE); saga compensation after a reserve timeout needs release-by-booking_ref with EXPIRED = already released (payment's void-by-reference already behaves this way).
+- Booking's own API does not shed load yet (no 429/503 + Retry-After); breaker/bulkhead settings are ADR-23 defaults, not tuned (S26 measures first).
 - Spring's JdkClientHttpRequestFactory reports a read timeout as ResourceAccessException or a bare CancellationException (fix 22dccde); S20's clients must treat both as an ambiguous timeout.
 - Hold expiry lags by up to one sweep interval (5s) past expires_at; confirm refuses at expires_at regardless, so the lag only delays seats returning to sale.
 - Flake seen once (2026-12-13): a Testcontainers Postgres connection failed during SSL setup at container start (OutboxPublisherTest.setUp); the rerun passed. Watch for recurrence.

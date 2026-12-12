@@ -38,6 +38,9 @@ booking:
     base-url: ${REWARDS_BASE_URL:http://localhost:8081}
     connect-timeout: 500ms   # the coin pre-check is advisory: a slow rewards must not stall booking
     read-timeout: 1500ms
+  payment:
+    base-url: ${PAYMENT_BASE_URL:http://localhost:8083}
+    api-key: ${PAYMENT_API_KEY:}   # must match the simulator's PAYMENT_API_KEY (unset there = check off)
   search:
     cache-ttl: 45s           # +/- jitter, see search-and-caching.md
     cache-ttl-jitter: 15s

@@ -28,7 +28,7 @@ public class HttpRewardsWalletClient implements RewardsWalletClient {
 
     public HttpRewardsWalletClient(String baseUrl, Duration connectTimeout, Duration readTimeout, MeterRegistry meters) {
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(
-                HttpClient.newBuilder().connectTimeout(connectTimeout).build());
+                HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).connectTimeout(connectTimeout).build());
         factory.setReadTimeout(readTimeout);
         this.http = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
         this.unavailable = Counter.builder("booking.rewards.wallet.unavailable")

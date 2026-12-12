@@ -3,7 +3,17 @@ package com.travelrewards.booking.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.travelrewards.booking.bookings.BookingRepository;
 import com.travelrewards.booking.bookings.BookingService;
+import com.travelrewards.booking.auth.ServiceTokenKeys;
 import com.travelrewards.booking.cache.SearchCache;
+import com.travelrewards.booking.clients.HttpPaymentClient;
+import com.travelrewards.booking.clients.HttpRewardsClient;
+import com.travelrewards.booking.clients.PaymentClient;
+import com.travelrewards.booking.clients.ResilienceSettings;
+import com.travelrewards.booking.clients.ResilientHttp;
+import com.travelrewards.booking.clients.RewardsClient;
+import com.travelrewards.commons.security.JwtSupport;
+import com.travelrewards.commons.security.ServiceTokenIssuer;
+import java.util.List;
 import com.travelrewards.booking.rewards.HttpRewardsWalletClient;
 import com.travelrewards.booking.rewards.RewardsWalletClient;
 import com.travelrewards.commons.idempotency.IdempotencyService;
@@ -95,6 +105,22 @@ public class BookingConfig {
                                             @Value("${booking.rewards.read-timeout:1500ms}") Duration read,
                                             MeterRegistry meters) {
         return new HttpRewardsWalletClient(baseUrl, connect, read, meters);
+    }
+
+    // S20: clients for the saga's remote steps (ADR-16, ADR-23)
+    @Bean
+    RewardsClient rewardsClient(@Value("${booking.rewards.base-url:http://localhost:8081}") String baseUrl,
+                                ServiceTokenKeys keys, Clock clock, ObjectMapper mapper, MeterRegistry meters) {
+        ServiceTokenIssuer tokens = new ServiceTokenIssuer(
+                JwtSupport.encoder(keys.publicKey(), keys.privateKey(), "booking-service-1"), clock,
+                "booking-service", "rewards-service", List.of("rewards:reserve"), Duration.ofMinutes(5));
+        return new HttpRewardsClient(new ResilientHttp("rewards", baseUrl, ResilienceSettings.defaults(), mapper, meters), tokens);
+    }
+
+    @Bean
+    PaymentClient paymentClient(@Value("${booking.payment.base-url:http://localhost:8083}") String baseUrl,
+                                @Value("${booking.payment.api-key:}") String apiKey, ObjectMapper mapper, MeterRegistry meters) {
+        return new HttpPaymentClient(new ResilientHttp("payment", baseUrl, ResilienceSettings.defaults(), mapper, meters), apiKey);
     }
 
     /** Seeds on startup and rolls the window forward daily. Off in tests that seed explicitly. */

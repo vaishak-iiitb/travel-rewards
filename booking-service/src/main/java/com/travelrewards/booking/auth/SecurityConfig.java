@@ -29,6 +29,11 @@ public class SecurityConfig {
     }
 
     @Bean
+    ServiceTokenKeys serviceTokenKeys(AuthProperties props) {
+        return ServiceTokenKeys.load(props);
+    }
+
+    @Bean
     JwtDecoder userJwtDecoder(UserTokenKeys keys, Clock clock, AuthProperties props) {
         return JwtSupport.decoder(keys.publicKey(), clock, props.issuer(), props.audience());
     }
