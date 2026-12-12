@@ -1,0 +1,19 @@
+meta {
+  name: 06 Statement
+  type: http
+  seq: 6
+}
+
+get {
+  url: {{baseUrl}}/api/ledger/statement?limit=20
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:post-response {
+  bru.setVar("statementCursor", res.body.next_cursor || "");
+}

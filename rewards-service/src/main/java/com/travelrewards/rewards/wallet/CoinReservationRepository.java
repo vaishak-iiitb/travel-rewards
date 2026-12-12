@@ -50,6 +50,16 @@ public class CoinReservationRepository {
                 .single();
     }
 
+    public Optional<CoinReservation> findOptional(UUID id) {
+        return jdbcClient.sql("""
+                SELECT id, user_id, booking_ref, amount, status, expires_at
+                FROM coin_reservations WHERE id = :id
+                """)
+                .param("id", id)
+                .query(this::mapRow)
+                .optional();
+    }
+
     public CoinReservation findByBookingRef(String bookingRef) {
         return jdbcClient.sql("""
                 SELECT id, user_id, booking_ref, amount, status, expires_at

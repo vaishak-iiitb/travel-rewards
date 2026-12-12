@@ -4,6 +4,7 @@ import com.travelrewards.commons.security.JwtSupport;
 import java.time.Clock;
 import javax.sql.DataSource;
 import org.springframework.beans.factory.annotation.Qualifier;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -101,10 +102,16 @@ public class SecurityConfig {
 
     @Bean
     @Order(1)
-    SecurityFilterChain internalChain(HttpSecurity http, @Qualifier("serviceJwtDecoder") JwtDecoder serviceJwtDecoder) throws Exception {
+    SecurityFilterChain internalChain(HttpSecurity http, @Qualifier("serviceJwtDecoder") JwtDecoder serviceJwtDecoder,
+                                      ObjectMapper mapper) throws Exception {
+        ProblemAuthHandlers problems = new ProblemAuthHandlers(mapper);
         http.securityMatcher("/internal/**")
                 .authorizeHttpRequests(a -> a.anyRequest().hasAuthority("SCOPE_" + SERVICE_SCOPE))
-                .oauth2ResourceServer(o -> o.jwt(j -> j.decoder(serviceJwtDecoder)))
+                .oauth2ResourceServer(o -> o.jwt(j -> j.decoder(serviceJwtDecoder))
+                        .authenticationEntryPoint(problems.entryPoint())
+                        .accessDeniedHandler(problems.accessDenied()))
+                .exceptionHandling(e -> e.authenticationEntryPoint(problems.entryPoint())
+                        .accessDeniedHandler(problems.accessDenied()))
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(c -> c.disable());
         return http.build();
@@ -112,13 +119,19 @@ public class SecurityConfig {
 
     @Bean
     @Order(2)
-    SecurityFilterChain apiChain(HttpSecurity http, @Qualifier("userJwtDecoder") JwtDecoder userJwtDecoder) throws Exception {
+    SecurityFilterChain apiChain(HttpSecurity http, @Qualifier("userJwtDecoder") JwtDecoder userJwtDecoder,
+                                 ObjectMapper mapper) throws Exception {
+        ProblemAuthHandlers problems = new ProblemAuthHandlers(mapper);
         http.authorizeHttpRequests(a -> a
                         .requestMatchers(HttpMethod.POST, "/api/auth/register", "/api/auth/login", "/api/auth/refresh").permitAll()
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info", "/actuator/prometheus").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/error").permitAll()
                         .anyRequest().hasAuthority("SCOPE_user"))
-                .oauth2ResourceServer(o -> o.jwt(j -> j.decoder(userJwtDecoder)))
+                .oauth2ResourceServer(o -> o.jwt(j -> j.decoder(userJwtDecoder))
+                        .authenticationEntryPoint(problems.entryPoint())
+                        .accessDeniedHandler(problems.accessDenied()))
+                .exceptionHandling(e -> e.authenticationEntryPoint(problems.entryPoint())
+                        .accessDeniedHandler(problems.accessDenied()))
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(c -> c.disable());
         return http.build();

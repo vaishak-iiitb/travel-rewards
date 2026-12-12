@@ -39,7 +39,10 @@ cd rewards-service && mvn spring-boot:run      # :8081; booking-service :8082, p
 make simulate ARGS="--count=500 --duplicate-pct=0.1 --seed=42"
 make replay-dlq
 make keys          # RSA key pairs into ops/keys (gitignored); services read AUTH_KEYS_DIR
+./scripts/demo-rewards.sh        # end-to-end API demo (service running with AUTH_KEYS_DIR=ops/keys)
+./scripts/service-token.sh       # a 5-min booking-service token for /internal/** calls
 ```
+API reference: `docs/api/rewards.md`; OpenAPI at `/v3/api-docs` when running.
 Trust Maven's own "Tests run" line for test counts.
 
 ## Architecture
@@ -50,6 +53,7 @@ Maven multi-module monorepo (ADR-28), Java 21, Spring Boot 3.5.0 parent as the B
   - `ledger`: append-only double-entry journal, idempotent by (source_type, source_id).
   - `wallet`: the coin wallet, FEFO coin lots and TCC reservations (reserve/commit/release/clawback).
   - `rules`: the rule engine with stacking and atomic monthly caps.
+  - `api`: user reads (keyset-paginated) and the internal reservation endpoints for the saga, behind `IdempotentExecutor`.
   - `txn`: the card transaction state machine. `TxnTransitions.decide` is pure. `CardTransactionEventHandler.handle` runs one DB transaction: state transition, then earn or clawback, then an outbox event.
 - `booking-service` (booking_db) and `payment-simulator` (payment_db): only skeletons (V001 migrations).
 - `spend-simulator`: a seeded, deterministic CLI that generates events and creates the Kafka topics.

@@ -1,4 +1,4 @@
-# STATE.md (after S12)
+# STATE.md (after S13)
 
 Docs: docs/blueprint.md (architecture/ADRs/DDL), docs/BUILD_PLAN.md (sessions), docs/HANDOFF.md (brief), docs/HANDOFF_AUDIT.md (audit).
 
@@ -34,6 +34,7 @@ validation/ EventSchemaValidator, SchemaValidationException (hand-rolled; not ye
 
 ## platform-commons (com.travelrewards.commons)
 S12: `security/` PemKeys (load/generate/toPem RSA PEM), JwtSupport.encoder(pub, priv, kid) / decoder(pub, clock, issuer, audience, extraValidators...) (RS256 pinned, zero clock skew, iss+aud checked), ServiceTokenIssuer(encoder, clock, serviceName, audience, scopes, ttl).token() (cached until <1/4 TTL left; for booking-service in S17), CurrentUser.id() (UUID from JWT sub).
+S13: `idempotency/IdempotentExecutor(IdempotencyService, DataSource, ObjectMapper).execute(scope, key, requestForHash, Supplier<ResponseEntity<?>>) -> ResponseEntity<String>`: key row + effect + stored response in ONE tx (failed action leaves no key; concurrent same key waits then replays); header `Idempotent-Replayed`; only successes stored; 400 IDEMPOTENCY_KEY_REQUIRED/INVALID, 409 IN_PROGRESS, 422 IDEMPOTENCY_KEY_REUSED. `error/BadRequestException` (400). GlobalExceptionHandler also maps @RequestParam constraint failures (HandlerMethodValidationException) to 422 VALIDATION_FAILED + fields.
 S12: GlobalExceptionHandler extends ResponseEntityExceptionHandler; ProblemDetail property is `error_code` (was errorCode); 401 UnauthorizedException, 404, 409, 422 (incl. @Valid -> VALIDATION_FAILED + `fields` map with snake_case keys), other DomainException 400, anything else 500 (logged, generic detail).
 S11: `OutboxPublisher(JdbcClient, DataSource, OutboxSender, Clock, batchSize)`.publishBatch() (pg_try_advisory_xact_lock leader + FOR UPDATE SKIP LOCKED, id order, stop at first failed send) / cleanup(Duration) / unpublishedCount() / oldestUnpublishedAge() / isPublished(eventId); `OutboxSender` (sync send, throw = not sent); `OutboxRow`.
 `Money` (long minor, percentBps floors), `Ids.newId(Clock)` UUIDv7, `TimeConfig`, error types (`DomainException`, `ConflictException`, `InsufficientBalanceException`, `NotFoundException`, `ValidationException`, `GlobalExceptionHandler`), `CorrelationIdFilter`, `OutboxRepository.append(OutboxRecord)` (+existsByEventId, countUnpublished), `OutboxRecord(eventId, topic, aggregateType, aggregateId, payloadJson[, headersJson])`, `ProcessedMessageRepository.tryInsert`, `IdempotencyService`, `RequestHasher`.
@@ -46,6 +47,7 @@ wallet/   WalletRepository (lockForUpdate, find, increment/decrement/move...), C
           WalletService.credit(userId, coins, expiresAt, sourceType, sourceId) -> journalId ; walletOf(userId)
           ReservationService.reserve(userId, amount, bookingRef, expiresAt) / commit(reservationId) / release(reservationId) / expire(reservationId)->boolean (S11) / clawback(userId, requested, sourceId) -> ClawbackResult(userId, requested, clawedBack, shortfall)
           every status change: lock wallet row, RE-READ reservation, guarded transition, then post (fix bb8e3c1)
+          commit refuses now >= expires_at with 409 RESERVATION_EXPIRED (fix eedfc13); CoinReservationRepository.findOptional(id)
 rules/    RewardRule, Condition(s), Operator, sealed RewardAction {RateBps(bps), FlatCoins(n)}, RuleEngine(Supplier<List<RewardRule>>, RewardCapUsageRepository, Clock).evaluate(TxnContext, userId) -> EarnDecision(totalCoins, List<RuleContribution(ruleId, ruleVersion, coins)>),
           RuleCache(RewardRuleRepository) .rules()/.refresh(), RewardCapUsageRepository.tryConsume, TxnContext(category, amountPaise, mcc)
 txn/      (S9, new)
@@ -68,6 +70,12 @@ auth/  (S12)
   AuthService register/login (dummy BCrypt on unknown email)/refresh (rotate; reuse of a ROTATED token -> revoke whole family)/logout (revoke family + denylist jti)
   AuthController POST /api/auth/{register,login,refresh,logout}; MeController GET /api/me, GET /api/users/{id} (404 unless caller); InternalPingController GET /internal/ping
   SecurityConfig: user decoder @Primary (+denylist); serviceJwtDecoder; FilterChains (only in servlet web apps): @Order(1) /internal/** needs SCOPE_rewards:reserve (service token), @Order(2) rest needs SCOPE_user; stateless, no CSRF (bearer only)
+api/  (S13)
+  RewardsApiController  GET /api/wallet {available, reserved, total, expiring_soon_coins (30d), ...}, /api/wallet/lots (FEFO, include_empty, limit<=500), /api/ledger/statement + /api/transactions (keyset cursor, limit 1..100, Page{items, next_cursor always present})
+  InternalReservationController  POST /internal/reservations {user_id, amount, booking_ref, ttl_seconds 30..3600 def 900} -> 201; POST /{id}/commit|/{id}/release -> 200; GET /{id}; all POSTs via IdempotentExecutor, scope "svc:<sub>"; BOOKING_REF_CONFLICT 409 if ref reused with other user/amount
+  RewardsReadRepository (read-only, never creates rows), Cursor (opaque base64url "v1|e|<entryId>" / "v1|t|<instant>|<uuid>", bad -> 400 INVALID_CURSOR), Page
+auth/ProblemAuthHandlers  401 UNAUTHENTICATED / 403 FORBIDDEN as problem+json (keeps WWW-Authenticate)
+config/OpenApiConfig  springdoc 2.8.9: /v3/api-docs, /swagger-ui.html (public); schemes user-jwt, service-jwt
 config/RewardsWiringConfig  @Bean for every repository/service above + the handler (domain classes stay annotation-free)
 messaging/  (S10)
   CardTransactionListener   3 @KafkaListener containers: card-txn-main (concurrency ${rewards.consumer.main-concurrency:3}), card-txn-retry-5s, card-txn-retry-1m; autoStartup ${rewards.consumer.listeners-enabled:true}; manual ack after process()
@@ -91,7 +99,7 @@ jobs/  (S11)
 Rewards events (CoinsCredited, CoinsClawedBack, CoinsExpired) are published from the outbox to rewards.events.v1 (key userId) by the S11 publisher.
 
 ## DB / Flyway
-rewards: V001 (outbox, processed_messages, idempotency_keys), V002 (full rewards schema), V003 (3 seed rules: travel-5x, base-1x, welcome-bonus), V004 (refresh_tokens: family_id, token_hash UNIQUE, status ACTIVE/ROTATED/REVOKED). booking/payment: V001 only.
+rewards: V001 (outbox, processed_messages, idempotency_keys), V002 (full rewards schema), V003 (3 seed rules: travel-5x, base-1x, welcome-bonus), V004 (refresh_tokens: family_id, token_hash UNIQUE, status ACTIVE/ROTATED/REVOKED), V005 (keyset indexes ledger_entries(account_id, id), card_transactions(user_id, authorized_at DESC, id DESC), earn_decisions(card_transaction_id); drops the two indexes they replace). booking/payment: V001 only.
 Seed outcomes at clock 2026-06-15: AIRLINE 20,000p -> 10 coins; DINING 50,000p -> 105; GROCERY 10,000p -> 1; GROCERY 99p -> 0.
 
 ## Outbox events produced (S9; published to Kafka by S11)
@@ -101,17 +109,20 @@ Topic `rewards.events.v1`; envelope eventId = Ids.newId(clock), aggregateType "c
 Names in events-contract `CardTransactionTopics` (MAIN, RETRY_5S, RETRY_1M, DLQ). `card.transactions.v1` (6p), `card.transactions.retry.5s` (6p), `card.transactions.retry.1m` (6p), `card.transactions.dlq` (1p), `rewards.events.v1` (3p, published by the outbox publisher; types credited / clawed_back / expired). Created by rewards-service NewTopic beans and by spend-simulator's `KafkaTopics.ensureExist`. Consumer group `rewards-service`; DLQ replay group `rewards-dlq-replay`. Headers: docs/event-contracts.md.
 
 ## Infra (docker-compose)
-postgres:16 host 5433 (rewards_db, booking_db, payment_db); redis 6379; kafka (apache/kafka:3.9.0) localhost:9092 / kafka:19092; kafka-ui http://localhost:8090. Make targets: up, down, reset, logs, ps, build, test, verify, verify-env, simulate (ARGS="..."), replay-dlq, keys (scripts/gen-keys.sh -> ops/keys, gitignored). rewards-service env: DB_URL, DB_USER, DB_PASSWORD, KAFKA_BOOTSTRAP_SERVERS (default localhost:9092), REDIS_HOST/REDIS_PORT, AUTH_KEYS_DIR (default ops/keys), AUTH_DEV_GENERATE_KEYS (default false). JSON over HTTP is snake_case, nulls omitted.
+postgres:16 host 5433 (rewards_db, booking_db, payment_db); redis 6379; kafka (apache/kafka:3.9.0) localhost:9092 / kafka:19092; kafka-ui http://localhost:8090. Make targets: up, down, reset, logs, ps, build, test, verify, verify-env, simulate (ARGS="...", incl. --user-ids=<uuid>,...), replay-dlq, keys (scripts/gen-keys.sh -> ops/keys, gitignored). rewards-service env: DB_URL, DB_USER, DB_PASSWORD, KAFKA_BOOTSTRAP_SERVERS (default localhost:9092), REDIS_HOST/REDIS_PORT, AUTH_KEYS_DIR (default ops/keys), AUTH_DEV_GENERATE_KEYS (default false). JSON over HTTP is snake_case, nulls omitted.
 
 ## Tests (Maven's own "Tests run" line is the truth)
-Verified 2026-12-12 after S12, `mvn -B verify` green: platform-commons 62, events-contract 18, rewards-service 175, booking-service 2, payment-simulator 2, spend-simulator 12 = 271.
+Verified 2026-12-13 after S13, `mvn -B verify` green: platform-commons 69, events-contract 18, rewards-service 188, booking-service 2, payment-simulator 2, spend-simulator 14 = 293.
+S13 added: RewardsApiIntegrationTest 12 (HTTP + Postgres + Redis), IdempotentExecutorTest 7, ReservationServiceTest +1 (expired commit), SpendEventSequenceGeneratorTest +2 (--user-ids).
 S12 added: AuthIntegrationTest 13 (Postgres + Redis containers, MutableClock), JwtSupportTest 7, GlobalExceptionHandlerTest 5. Tests use auth.dev-generate-keys=true (src/test/resources/config/application.yml).
 S10 added: RetryRoutingTest 10, BackoffTest 5, CardTransactionProcessorTest 10, CardTransactionConsumerIntegrationTest 8 (Testcontainers Kafka cp-kafka:7.6.1 + Postgres, ~40s).
 
 ## Known issues / TODOs
 - Rule windows and cap periods use processing time (Clock), not the event's occurred_at; replaying history is judged by today's rules.
 - Earn amount comes from the AUTHORIZED event's stored amount; a CLEARED with a different amount is not applied.
-- Simulator user ids are random; the S12/S13 demo needs the simulator to emit events for a known registered user (add a --user-ids flag then).
+- idempotency_keys rows are never cleaned up (blueprint: 24-72h TTL); add a job in S24/S25.
+- IdempotentExecutor suits local-DB actions only; booking's saga (remote calls) needs a stored-phase variant (S17).
+- Flake seen once (2026-12-13): a Testcontainers Postgres connection failed during SSL setup at container start (OutboxPublisherTest.setUp); the rerun passed. Watch for recurrence.
 - platform-commons is a dependency of rewards-service only; booking-service/payment-simulator need it (and a JdbcClientConfig) when they start writing repositories.
 - Kafka test image (cp-kafka) differs from the compose image (apache/kafka); intentional, documented in kafka-fundamentals.md.
 - EventSchemaValidator is wired into the rewards consumer, not into the simulator (producer).

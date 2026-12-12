@@ -77,6 +77,7 @@ Follows the plan's order, with the MVP cut line from HANDOFF 5.1:
 | S10 | `session-10` | Consumer, retry topics, DLQ, replay. Separate fix: the spend-simulator jar was not executable (`1702506`) |
 | S11 | `session-11` | Outbox publisher, expiry, sweeper, reconciliation. Separate fix: the commit/release race in ReservationService (`bb8e3c1`), found while designing the sweeper |
 | S12 | `session-12` | RS256 JWT auth, refresh rotation with reuse detection, Redis denylist, service-token chain, ProblemDetail 401/422. Key files via `make keys` (never committed) |
+| S13 | `session-13` | Rewards REST API (wallet, lots, statement, transactions; keyset cursors), internal reserve/commit/release with Idempotency-Key, OpenAPI, Bruno collection, demo script. Separate fix: commit past TTL (`eedfc13`) |
 
 ## Blockers
 None.

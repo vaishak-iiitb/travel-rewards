@@ -1,5 +1,9 @@
 package com.travelrewards.rewards.config;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.travelrewards.commons.idempotency.IdempotencyService;
+import com.travelrewards.commons.idempotency.IdempotentExecutor;
+import com.travelrewards.rewards.api.RewardsReadRepository;
 import com.travelrewards.commons.outbox.OutboxRepository;
 import com.travelrewards.commons.outbox.ProcessedMessageRepository;
 import com.travelrewards.rewards.ledger.LedgerAccountRepository;
@@ -32,6 +36,13 @@ import org.springframework.jdbc.core.simple.JdbcClient;
  */
 @Configuration
 public class RewardsWiringConfig {
+
+    // S13: read API + HTTP idempotency
+    @Bean RewardsReadRepository rewardsReadRepository(JdbcClient jdbc) { return new RewardsReadRepository(jdbc); }
+    @Bean IdempotencyService idempotencyService(JdbcClient jdbc) { return new IdempotencyService(jdbc); }
+    @Bean IdempotentExecutor idempotentExecutor(IdempotencyService service, DataSource dataSource, ObjectMapper mapper) {
+        return new IdempotentExecutor(service, dataSource, mapper);
+    }
 
     @Bean WalletRepository walletRepository(JdbcClient jdbc) { return new WalletRepository(jdbc); }
     @Bean CoinLotRepository coinLotRepository(JdbcClient jdbc) { return new CoinLotRepository(jdbc); }
