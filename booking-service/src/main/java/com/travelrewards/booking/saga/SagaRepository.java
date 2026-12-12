@@ -75,13 +75,25 @@ public class SagaRepository {
                 .param("at", Timestamp.from(at)).update();
     }
 
-    /** The booking follows its saga's terminal state, in the same transaction. */
-    public void finishBooking(UUID bookingId, String status, String failureReason, Instant now) {
-        jdbc.sql("""
+    /** The booking follows its saga's terminal state, in the same transaction. False if it had already left PENDING. */
+    public boolean finishBooking(UUID bookingId, String status, String failureReason, Instant now) {
+        return jdbc.sql("""
                 UPDATE bookings SET status = :status, failure_reason = :reason, updated_at = :now
                 WHERE id = :id AND status = 'PENDING'""")
                 .param("id", bookingId).param("status", status).param("reason", failureReason)
-                .param("now", Timestamp.from(now)).update();
+                .param("now", Timestamp.from(now)).update() == 1;
+    }
+
+    /**
+     * Unfinished sagas whose booking is older than {@code createdBefore}. A healthy saga ends within
+     * seconds, and every pre-pivot path ends within the hold's hard cap, so anything left is retrying
+     * something that will not fix itself (rewards or payment down, an expired reservation) and needs eyes.
+     */
+    public int countStuck(Instant createdBefore) {
+        return jdbc.sql("""
+                SELECT COUNT(*)::int FROM saga_instances s JOIN bookings b ON b.id = s.booking_id
+                WHERE s.state NOT IN ('CONFIRMED', 'COMPENSATED') AND b.created_at < :before""")
+                .param("before", Timestamp.from(createdBefore)).query(Integer.class).single();
     }
 
     /** Sagas that are due (not terminal, next_retry_at passed), oldest first. Served by idx_saga_due. */

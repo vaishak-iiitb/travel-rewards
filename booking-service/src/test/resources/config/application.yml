@@ -5,3 +5,5 @@ auth:
 booking:
   jobs:
     enabled: false             # tests drive the sweeper directly
+  saga:
+    kickoff-enabled: false     # API tests assert the accepted (PENDING) state; saga tests drive the orchestrator directly

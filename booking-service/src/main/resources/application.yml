@@ -17,6 +17,13 @@ spring:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
       timeout: 300ms
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 5000     # a Kafka outage must not hang the outbox job; the rows wait in the table
 auth:
   keys-dir: ${AUTH_KEYS_DIR:ops/keys}   # needs user-jwt-public.pem (make keys); rewards issues the tokens
   dev-generate-keys: ${AUTH_DEV_GENERATE_KEYS:false}
@@ -34,6 +41,20 @@ booking:
     sweep-max-batches: 20
   jobs:
     enabled: true
+  saga:
+    lease: 30s               # a worker that dies mid-step is replaced after this (the step must be idempotent)
+    attempts-before-compensating: 5   # pre-pivot only; after the pivot and while compensating: retry forever
+    backoff-base: 1s
+    backoff-cap: 5m
+    extend-hold-by: 5m       # before authorizing, up to the hold's hard cap
+    run-interval: 1s         # recovery runner tick
+    run-batch: 50
+    max-steps-per-run: 20
+    stuck-after: 15m         # booking.saga.stuck counts unfinished sagas older than this
+    kickoff-enabled: true    # start the saga right after the 202 instead of on the next tick
+    kickoff-threads: 4
+  outbox:
+    publish-interval: 500ms  # booking.events.v1
   rewards:
     base-url: ${REWARDS_BASE_URL:http://localhost:8081}
     connect-timeout: 500ms   # the coin pre-check is advisory: a slow rewards must not stall booking

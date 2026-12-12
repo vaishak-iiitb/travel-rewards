@@ -1,7 +1,25 @@
 package com.travelrewards.booking.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.travelrewards.booking.bookings.BookingEvents;
 import com.travelrewards.booking.bookings.BookingRepository;
+import com.travelrewards.booking.saga.SagaBackoff;
+import com.travelrewards.booking.saga.SagaKickoff;
+import com.travelrewards.booking.saga.SagaOrchestrator;
+import com.travelrewards.booking.saga.SagaRepository;
+import com.travelrewards.booking.saga.SagaRunner;
+import com.travelrewards.booking.saga.steps.AuthorizePaymentStep;
+import com.travelrewards.booking.saga.steps.CapturePaymentStep;
+import com.travelrewards.booking.saga.steps.CommitCoinsStep;
+import com.travelrewards.booking.saga.steps.HoldInventoryStep;
+import com.travelrewards.booking.saga.steps.IssueTicketStep;
+import com.travelrewards.booking.saga.steps.PnrGenerator;
+import com.travelrewards.booking.saga.steps.ReserveCoinsStep;
+import com.travelrewards.commons.outbox.OutboxRepository;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import com.travelrewards.booking.bookings.BookingService;
 import com.travelrewards.booking.auth.ServiceTokenKeys;
 import com.travelrewards.booking.cache.SearchCache;
@@ -121,6 +139,53 @@ public class BookingConfig {
     PaymentClient paymentClient(@Value("${booking.payment.base-url:http://localhost:8083}") String baseUrl,
                                 @Value("${booking.payment.api-key:}") String apiKey, ObjectMapper mapper, MeterRegistry meters) {
         return new HttpPaymentClient(new ResilientHttp("payment", baseUrl, ResilienceSettings.defaults(), mapper, meters), apiKey);
+    }
+
+    // S22: the saga, wired (ADR-15)
+    @Bean OutboxRepository outboxRepository(JdbcClient jdbc) { return new OutboxRepository(jdbc); }
+    @Bean SagaRepository sagaRepository(JdbcClient jdbc, ObjectMapper mapper) { return new SagaRepository(jdbc, mapper); }
+    @Bean BookingEvents bookingEvents(JdbcClient jdbc, OutboxRepository outbox, Clock clock) {
+        return new BookingEvents(jdbc, outbox, clock);
+    }
+
+    @Bean
+    SagaOrchestrator sagaOrchestrator(SagaRepository sagas, HoldService holds, RewardsClient rewards, PaymentClient payments,
+                                      BookingEvents events, JdbcClient jdbc, Clock clock, DataSource dataSource, MeterRegistry meters,
+                                      @Value("${booking.saga.lease:30s}") Duration lease,
+                                      @Value("${booking.saga.attempts-before-compensating:5}") int attempts,
+                                      @Value("${booking.saga.backoff-base:1s}") Duration backoffBase,
+                                      @Value("${booking.saga.backoff-cap:5m}") Duration backoffCap,
+                                      @Value("${booking.saga.extend-hold-by:5m}") Duration extendHoldBy) {
+        return new SagaOrchestrator(sagas, List.of(
+                new HoldInventoryStep(holds),
+                new ReserveCoinsStep(rewards),
+                new AuthorizePaymentStep(payments, holds, extendHoldBy),
+                new IssueTicketStep(jdbc, holds, new PnrGenerator(), clock, dataSource),
+                new CommitCoinsStep(rewards),
+                new CapturePaymentStep(payments)),
+                new SagaBackoff(backoffBase, backoffCap, RandomGenerator.getDefault()), clock, dataSource, lease, attempts,
+                meters, events);
+    }
+
+    @Bean SagaRunner sagaRunner(SagaRepository sagas, SagaOrchestrator orchestrator, Clock clock) {
+        return new SagaRunner(sagas, orchestrator, clock);
+    }
+
+    /** Small and bounded: when it is full the recovery runner starts the saga instead (at most one tick later). */
+    @Bean(destroyMethod = "shutdown")
+    ThreadPoolExecutor sagaKickoffPool(@Value("${booking.saga.kickoff-threads:4}") int threads) {
+        AtomicInteger n = new AtomicInteger();
+        return new ThreadPoolExecutor(threads, threads, 60, TimeUnit.SECONDS, new ArrayBlockingQueue<>(256),
+                r -> {
+                    Thread t = new Thread(r, "saga-kickoff-" + n.incrementAndGet());
+                    t.setDaemon(true);
+                    return t;
+                }, new ThreadPoolExecutor.AbortPolicy());
+    }
+
+    @Bean SagaKickoff sagaKickoff(SagaOrchestrator orchestrator, ThreadPoolExecutor sagaKickoffPool,
+                                  @Value("${booking.saga.max-steps-per-run:20}") int maxSteps) {
+        return new SagaKickoff(orchestrator, sagaKickoffPool, maxSteps);
     }
 
     /** Seeds on startup and rolls the window forward daily. Off in tests that seed explicitly. */

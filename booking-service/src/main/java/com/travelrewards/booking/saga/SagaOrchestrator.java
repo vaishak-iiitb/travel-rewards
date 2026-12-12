@@ -60,9 +60,16 @@ public class SagaOrchestrator {
     private final Duration lease;
     private final int maxAttemptsBeforeCompensating;
     private final MeterRegistry meters;
+    private final SagaFinishListener onFinish;
 
     public SagaOrchestrator(SagaRepository sagas, List<SagaStep> steps, SagaBackoff backoff, Clock clock,
                             DataSource dataSource, Duration lease, int maxAttemptsBeforeCompensating, MeterRegistry meters) {
+        this(sagas, steps, backoff, clock, dataSource, lease, maxAttemptsBeforeCompensating, meters, SagaFinishListener.NONE);
+    }
+
+    public SagaOrchestrator(SagaRepository sagas, List<SagaStep> steps, SagaBackoff backoff, Clock clock,
+                            DataSource dataSource, Duration lease, int maxAttemptsBeforeCompensating, MeterRegistry meters,
+                            SagaFinishListener onFinish) {
         this.sagas = sagas;
         this.steps = new EnumMap<>(BookingStep.class);
         for (SagaStep s : steps) {
@@ -79,6 +86,7 @@ public class SagaOrchestrator {
         this.lease = lease;
         this.maxAttemptsBeforeCompensating = maxAttemptsBeforeCompensating;
         this.meters = meters;
+        this.onFinish = onFinish;
     }
 
     public Outcome advance(UUID sagaId) {
@@ -116,10 +124,14 @@ public class SagaOrchestrator {
                 return false;
             }
             sagas.log(sagaId, stepId, direction, d.logOutcome, d.detail, at);
+            boolean finished = false;
             if (d.state == SagaState.CONFIRMED) {
-                sagas.finishBooking(saga.bookingId(), "CONFIRMED", null, at);
+                finished = sagas.finishBooking(saga.bookingId(), "CONFIRMED", null, at);
             } else if (d.state == SagaState.COMPENSATED) {
-                sagas.finishBooking(saga.bookingId(), "FAILED", (String) d.context.get("failure_reason"), at);
+                finished = sagas.finishBooking(saga.bookingId(), "FAILED", (String) d.context.get("failure_reason"), at);
+            }
+            if (finished) {
+                onFinish.finished(saga, d.state, d.context, at);
             }
             return true;
         }));

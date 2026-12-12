@@ -40,7 +40,12 @@ Headers: `Authorization: Bearer <user token>`, `Idempotency-Key: <1-255 printabl
  "created_at":"...","updated_at":"...","saga":{"state":"STARTED","attempt":0,"next_retry_at":"..."},"timeline":[]}
 ```
 
-Seats, coins and payment are not touched yet: that is the saga's work (S19-S21), and you follow it with `GET /api/bookings/{id}`. Until the saga lands (S19-S21), a booking stays `PENDING`.
+Seats, coins and payment are not touched yet: that is the saga's work, and you follow it with `GET /api/bookings/{id}`. The saga starts right after the 202 (or within `booking.saga.run-interval`, 1 s, if the kick-off pool is busy). It runs: hold seats -> reserve coins -> authorize the card -> **issue ticket (PNR)** -> commit coins -> capture payment. The booking then ends in one of two states:
+
+- `CONFIRMED`: ticketed (`pnr` set, one ticket per passenger), coins redeemed and payment captured. A booking is never `CONFIRMED` before the coins are committed and the money captured.
+- `FAILED` with a `failure_reason` such as `SOLD_OUT`, `INSUFFICIENT_COINS`, `PAYMENT_DECLINED: <code>` or `HOLD_EXPIRED`. Everything was undone: seats back, coins released, any authorization voided.
+
+After the ticket is issued the saga never undoes it. If rewards or payment is down at that point, the booking stays `PENDING` (with a PNR) while the saga retries with backoff (capped at 5 min) until they come back. Each outcome is also published once, as `booking.confirmed` or `booking.failed`, on Kafka topic `booking.events.v1` (key: booking id, via the outbox; consumers dedupe by `event_id`).
 
 **Retries.** Sending the same key with the same body returns the stored 202 with `Idempotent-Replayed: true` and the same `Location`. The replay is the same JSON value, though key order may differ, because it is stored as JSONB. Keys are scoped per user, and only successful responses are stored. If a request failed (for example with 409 `INSUFFICIENT_COINS`), a retry with the same key is evaluated afresh.
 

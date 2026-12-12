@@ -1,6 +1,9 @@
 package com.travelrewards.booking.bookings;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.travelrewards.booking.saga.SagaKickoff;
+import com.travelrewards.booking.saga.SagaRepository;
+import org.springframework.beans.factory.annotation.Value;
 import com.travelrewards.booking.rewards.RewardsWalletClient;
 import com.travelrewards.commons.error.ConflictException;
 import com.travelrewards.commons.idempotency.IdempotentExecutor;
@@ -33,13 +36,20 @@ public class BookingController {
     private final IdempotentExecutor idempotent;
     private final RewardsWalletClient wallet;
     private final ObjectMapper mapper;
+    private final SagaRepository sagas;
+    private final SagaKickoff kickoff;
+    private final boolean kickoffEnabled;
 
     public BookingController(BookingService bookings, IdempotentExecutor idempotent, RewardsWalletClient wallet,
-                             ObjectMapper mapper) {
+                             ObjectMapper mapper, SagaRepository sagas, SagaKickoff kickoff,
+                             @Value("${booking.saga.kickoff-enabled:true}") boolean kickoffEnabled) {
         this.bookings = bookings;
         this.idempotent = idempotent;
         this.wallet = wallet;
         this.mapper = mapper;
+        this.sagas = sagas;
+        this.kickoff = kickoff;
+        this.kickoffEnabled = kickoffEnabled;
     }
 
     /**
@@ -68,6 +78,10 @@ public class BookingController {
             return ResponseEntity.accepted().body(bookings.create(userId, key, req, quote));
         });
         String id = mapper.readTree(response.getBody()).path("id").asText();
+        if (kickoffEnabled && response.getStatusCode().value() == 202) {
+            // After the commit. On a replay the saga is usually already running or done: the claim makes this a no-op.
+            sagas.findIdByBooking(UUID.fromString(id)).ifPresent(kickoff::start);
+        }
         return ResponseEntity.status(response.getStatusCode()).headers(response.getHeaders())
                 .header(HttpHeaders.LOCATION, URI.create("/api/bookings/" + id).toString())
                 .body(response.getBody());

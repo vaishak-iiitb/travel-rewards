@@ -86,6 +86,7 @@ Follows the plan's order, with the MVP cut line from HANDOFF 5.1:
 | S19 | `session-19` | Saga state machine (pure transition table), DB-driven orchestrator: version+lease claim, step outside tx, version-guarded record, compensation in reverse, pivot semantics, backoff, append-only step log, recovery runner. Fake steps only |
 | S20 | `session-20` | RewardsClient/PaymentClient ports + REST adapters behind Resilience4j retry/breaker/bulkhead, Ok/Rejected/Unavailable(maybeExecuted) classification, attempt-independent keys, WireMock tests. Prerequisite in rewards: release by booking_ref with tombstones, EXPIRED = released (`1cc661b`) |
 | S21 | `session-21` | Real saga steps S1-S5: hold, reserve coins (TTL), authorize (extends hold first), pivot = confirm hold + PNR under savepoint + tickets in one tx; compensations release/void by reference. Tests on Postgres incl. 20-way PNR collision race |
+| S22 | `session-22` | Commit-coins and capture steps (retry forever after the pivot), outcome events through the outbox in the terminal record tx, saga kick-off + 1s recovery runner + outbox publisher wired, booking.saga.stuck gauge; crash-before/after-every-step recovery tests |
 
 ## Blockers
 None.
