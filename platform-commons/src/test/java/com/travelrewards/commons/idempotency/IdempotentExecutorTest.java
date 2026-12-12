@@ -91,6 +91,19 @@ class IdempotentExecutorTest {
     }
 
     @Test
+    void isCompletedIsTrueOnlyAfterASuccessfulCommit() {
+        String key = UUID.randomUUID().toString();
+        assertThat(executor.isCompleted("svc", key)).isFalse();
+        assertThatThrownBy(() -> executor.execute("svc", key, Map.of("op", "x"), () -> {
+            throw new ConflictException("NOPE", "failed");
+        })).isInstanceOf(ConflictException.class);
+        assertThat(executor.isCompleted("svc", key)).as("a failure stores nothing").isFalse();
+        executor.execute("svc", key, Map.of("op", "x"), () -> writeEffect(key));
+        assertThat(executor.isCompleted("svc", key)).isTrue();
+        assertThat(executor.isCompleted("other", key)).as("scoped").isFalse();
+    }
+
+    @Test
     void keysAreScopedPerCaller() {
         String key = UUID.randomUUID().toString();
         executor.execute("caller-a", key, Map.of("op", "x"), () -> writeEffect(key));

@@ -76,6 +76,17 @@ public class IdempotentExecutor {
         });
     }
 
+    /**
+     * True if this key already has a stored response, so {@link #execute} would replay it. Lets a
+     * controller skip work that must run outside the transaction (a read-only call to another
+     * service) on a replay, so the replay returns the original answer even if that check would now
+     * fail. A race between this read and execute is harmless: execute still decides.
+     */
+    public boolean isCompleted(String scope, String key) {
+        validateKey(key);
+        return service.isCompleted(scope, key);
+    }
+
     static void validateKey(String key) {
         if (key == null || key.isBlank()) {
             throw new BadRequestException("IDEMPOTENCY_KEY_REQUIRED", "The Idempotency-Key header is required");

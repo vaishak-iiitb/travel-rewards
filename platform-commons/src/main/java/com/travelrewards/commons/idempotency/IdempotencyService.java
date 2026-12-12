@@ -88,5 +88,20 @@ public class IdempotencyService {
                 .update();
     }
 
+    /**
+     * True if a response is already stored for this (scope, key). A plain read, no lock: callers use
+     * it only to skip a pre-check (e.g. an advisory remote call) that a replay must not repeat. The
+     * authoritative decision is still {@link #begin}.
+     */
+    public boolean isCompleted(String scope, String idemKey) {
+        return jdbcClient.sql("""
+                SELECT EXISTS (SELECT 1 FROM idempotency_keys
+                               WHERE scope = :scope AND idem_key = :idemKey AND status = 'COMPLETED')
+                """)
+                .param("scope", scope)
+                .param("idemKey", idemKey)
+                .query(Boolean.class).single();
+    }
+
     private record ExistingRow(String status, String requestHash, Integer responseStatus, String responseBodyJson) {}
 }
