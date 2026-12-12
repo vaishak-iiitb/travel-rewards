@@ -1,0 +1,56 @@
+package com.travelrewards.rewards.jobs;
+
+import com.travelrewards.commons.outbox.OutboxPublisher;
+import com.travelrewards.commons.outbox.OutboxRepository;
+import com.travelrewards.rewards.ledger.LedgerAccountRepository;
+import com.travelrewards.rewards.ledger.LedgerService;
+import com.travelrewards.rewards.wallet.ReservationService;
+import com.travelrewards.rewards.wallet.WalletRepository;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.time.Clock;
+import javax.sql.DataSource;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.scheduling.annotation.EnableScheduling;
+
+/** S11 jobs. The services are always available as beans; scheduling them is switched by {@code rewards.jobs.enabled}. */
+@Configuration
+public class JobsConfig {
+
+    @Bean
+    OutboxPublisher outboxPublisher(JdbcClient jdbc, DataSource dataSource, KafkaTemplate<String, String> kafka, Clock clock) {
+        return new OutboxPublisher(jdbc, dataSource, new KafkaOutboxSender(kafka), clock, 100);
+    }
+
+    @Bean
+    CoinExpiryService coinExpiryService(JdbcClient jdbc, WalletRepository wallets, LedgerService ledger,
+                                        LedgerAccountRepository accounts, OutboxRepository outbox, Clock clock,
+                                        DataSource dataSource) {
+        return new CoinExpiryService(jdbc, wallets, ledger, accounts, outbox, clock, dataSource);
+    }
+
+    @Bean
+    ReservationSweeper reservationSweeper(JdbcClient jdbc, ReservationService reservations, Clock clock) {
+        return new ReservationSweeper(jdbc, reservations, clock);
+    }
+
+    @Bean
+    ReconciliationService reconciliationService(JdbcClient jdbc, Clock clock) {
+        return new ReconciliationService(jdbc, clock);
+    }
+
+    @Bean
+    RewardsJobs rewardsJobs(OutboxPublisher publisher, CoinExpiryService expiry, ReservationSweeper sweeper,
+                            ReconciliationService reconciliation, MeterRegistry registry) {
+        return new RewardsJobs(publisher, expiry, sweeper, reconciliation, registry);
+    }
+
+    @Configuration
+    @EnableScheduling
+    @ConditionalOnProperty(name = "rewards.jobs.enabled", havingValue = "true", matchIfMissing = true)
+    static class Scheduling {
+    }
+}

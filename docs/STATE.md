@@ -1,4 +1,4 @@
-# STATE.md (after S10)
+# STATE.md (after S11)
 
 Docs: docs/blueprint.md (architecture/ADRs/DDL), docs/BUILD_PLAN.md (sessions), docs/HANDOFF.md (brief), docs/HANDOFF_AUDIT.md (audit).
 
@@ -33,6 +33,7 @@ validation/ EventSchemaValidator, SchemaValidationException (hand-rolled; not ye
 ```
 
 ## platform-commons (com.travelrewards.commons) - unchanged
+S11: `OutboxPublisher(JdbcClient, DataSource, OutboxSender, Clock, batchSize)`.publishBatch() (pg_try_advisory_xact_lock leader + FOR UPDATE SKIP LOCKED, id order, stop at first failed send) / cleanup(Duration) / unpublishedCount() / oldestUnpublishedAge() / isPublished(eventId); `OutboxSender` (sync send, throw = not sent); `OutboxRow`.
 `Money` (long minor, percentBps floors), `Ids.newId(Clock)` UUIDv7, `TimeConfig`, error types (`DomainException`, `ConflictException`, `InsufficientBalanceException`, `NotFoundException`, `ValidationException`, `GlobalExceptionHandler`), `CorrelationIdFilter`, `OutboxRepository.append(OutboxRecord)` (+existsByEventId, countUnpublished), `OutboxRecord(eventId, topic, aggregateType, aggregateId, payloadJson[, headersJson])`, `ProcessedMessageRepository.tryInsert`, `IdempotencyService`, `RequestHasher`.
 
 ## rewards-service package layout
@@ -41,7 +42,8 @@ config/   JdbcClientConfig (JdbcClient bean)
 ledger/   Journal, Entry, LedgerAccount(+Repository: userCoinsAccount(userId), systemAccount(code,type)), LedgerService.post/tryPost(Journal) idempotent by (source_type, source_id)
 wallet/   WalletRepository (lockForUpdate, find, increment/decrement/move...), CoinLotRepository, CoinReservationRepository, CoinLotAllocationRepository,
           WalletService.credit(userId, coins, expiresAt, sourceType, sourceId) -> journalId ; walletOf(userId)
-          ReservationService.reserve(userId, amount, bookingRef, expiresAt) / commit(reservationId) / release(reservationId) / clawback(userId, requested, sourceId) -> ClawbackResult(userId, requested, clawedBack, shortfall)
+          ReservationService.reserve(userId, amount, bookingRef, expiresAt) / commit(reservationId) / release(reservationId) / expire(reservationId)->boolean (S11) / clawback(userId, requested, sourceId) -> ClawbackResult(userId, requested, clawedBack, shortfall)
+          every status change: lock wallet row, RE-READ reservation, guarded transition, then post (fix bb8e3c1)
 rules/    RewardRule, Condition(s), Operator, sealed RewardAction {RateBps(bps), FlatCoins(n)}, RuleEngine(Supplier<List<RewardRule>>, RewardCapUsageRepository, Clock).evaluate(TxnContext, userId) -> EarnDecision(totalCoins, List<RuleContribution(ruleId, ruleVersion, coins)>),
           RuleCache(RewardRuleRepository) .rules()/.refresh(), RewardCapUsageRepository.tryConsume, TxnContext(category, amountPaise, mcc)
 txn/      (S9, new)
@@ -68,10 +70,15 @@ messaging/  (S10)
   ConsumerMetrics  counters rewards.consumer.messages{topic,outcome=applied|duplicate|retried|dead_lettered|deferred}, rewards.consumer.inprocess.retries
   ConsumerFaultInjector  test seam afterEffectBeforeAck(record); no prod bean
   DlqReplayer.replayAll(pollTimeout) -> Result(replayed, byReason)  snapshot replay to x-original-topic, group rewards-dlq-replay; DlqReplayRunner when rewards.dlq.replay=true (make replay-dlq)
+jobs/  (S11)
+  KafkaOutboxSender (key=aggregate_id, header event-id), CoinExpiryService.expireDue(maxUsers)->Result(users, coins) (EXPIRE journal to SYS:EXPIRED, rewards.coins.expired event),
+  ReservationSweeper.sweep(limit)->int, ReconciliationService.run()->Report(ledgerMismatches, lotMismatches, reservationMismatches, unbalancedJournals, expiredUnswept),
+  RewardsJobs (@Scheduled: outbox 200ms, expiry 1m, sweeper 30s, reconciliation 02:00 UTC, outbox cleanup 03:30 UTC; runReconciliation() on demand), JobsConfig (@EnableScheduling iff rewards.jobs.enabled, default true)
+  metrics: rewards.outbox.unpublished, rewards.outbox.lag.seconds, rewards.outbox.published, rewards.coins.expired, rewards.reservations.swept, rewards.reconciliation.mismatches, rewards.reconciliation.expired_unswept
   MessagingConfig  beans above + DefaultErrorHandler(FixedBackOff 1s, unlimited: only for routing failures) + NewTopic beans (4 card topics, rewards.events.v1 3p)
 ```
 **Consumer contract (S10, done):** ack on APPLIED/DUPLICATE; OUT_OF_ORDER -> retry topic; ILLEGAL -> DLQ; unparseable/schema-invalid/unknown type -> DLQ (POISON); other exception -> 3 in-process attempts with backoff -> retry topic (TRANSIENT).
-**S11 hook:** the handler already appends CoinsCredited/CoinsClawedBack to `outbox` (topic rewards.events.v1, key userId); S11 publishes them.
+Rewards events (CoinsCredited, CoinsClawedBack, CoinsExpired) are published from the outbox to rewards.events.v1 (key userId) by the S11 publisher.
 
 ## DB / Flyway
 rewards: V001 (outbox, processed_messages, idempotency_keys), V002 (full rewards schema), V003 (3 seed rules: travel-5x, base-1x, welcome-bonus). No new migration in S9. booking/payment: V001 only.
@@ -81,13 +88,13 @@ Seed outcomes at clock 2026-06-15: AIRLINE 20,000p -> 10 coins; DINING 50,000p -
 Topic `rewards.events.v1`; envelope eventId = Ids.newId(clock), aggregateType "coin_wallet", aggregateId = userId (Kafka key), correlationId = externalTxnId, causationId = incoming card event id, producer "rewards-service"; outbox.payload = full envelope JSON.
 
 ## Kafka topics
-Names in events-contract `CardTransactionTopics` (MAIN, RETRY_5S, RETRY_1M, DLQ). `card.transactions.v1` (6p), `card.transactions.retry.5s` (6p), `card.transactions.retry.1m` (6p), `card.transactions.dlq` (1p), `rewards.events.v1` (3p, no publisher yet: S11). Created by rewards-service NewTopic beans and by spend-simulator's `KafkaTopics.ensureExist`. Consumer group `rewards-service`; DLQ replay group `rewards-dlq-replay`. Headers: docs/event-contracts.md.
+Names in events-contract `CardTransactionTopics` (MAIN, RETRY_5S, RETRY_1M, DLQ). `card.transactions.v1` (6p), `card.transactions.retry.5s` (6p), `card.transactions.retry.1m` (6p), `card.transactions.dlq` (1p), `rewards.events.v1` (3p, published by the outbox publisher; types credited / clawed_back / expired). Created by rewards-service NewTopic beans and by spend-simulator's `KafkaTopics.ensureExist`. Consumer group `rewards-service`; DLQ replay group `rewards-dlq-replay`. Headers: docs/event-contracts.md.
 
 ## Infra (docker-compose)
 postgres:16 host 5433 (rewards_db, booking_db, payment_db); redis 6379; kafka (apache/kafka:3.9.0) localhost:9092 / kafka:19092; kafka-ui http://localhost:8090. Make targets: up, down, reset, logs, ps, build, test, verify, verify-env, simulate (ARGS="..."), replay-dlq. rewards-service env: DB_URL, DB_USER, DB_PASSWORD, KAFKA_BOOTSTRAP_SERVERS (default localhost:9092).
 
 ## Tests (Maven's own "Tests run" line is the truth)
-Verified 2026-12-12 after S10, `mvn -B verify` green: platform-commons 42, events-contract 17, rewards-service 152, booking-service 2, payment-simulator 2, spend-simulator 12 = 227.
+Verified 2026-12-12 after S11, `mvn -B verify` green: platform-commons 50, events-contract 18, rewards-service 162, booking-service 2, payment-simulator 2, spend-simulator 12 = 246.
 S10 added: RetryRoutingTest 10, BackoffTest 5, CardTransactionProcessorTest 10, CardTransactionConsumerIntegrationTest 8 (Testcontainers Kafka cp-kafka:7.6.1 + Postgres, ~40s).
 
 ## Known issues / TODOs

@@ -78,7 +78,7 @@ Open http://localhost:8090 (kafka-ui) to see the messages on `card.transactions.
 
 
 ## Rewards events (S9) - topic `rewards.events.v1`
-Published by rewards-service through its outbox (publisher arrives in S11); Kafka key = `user_id`
+Published by rewards-service through its outbox and the S11 polling publisher (at-least-once, so consumers must dedupe by `event_id`, also sent as the Kafka header `event-id`). Kafka key = `user_id`
 (envelope `aggregate_id`), producer `rewards-service`, `correlation_id` = external transaction id,
 `causation_id` = the card event that triggered it.
 
@@ -86,3 +86,4 @@ Published by rewards-service through its outbox (publisher arrives in S11); Kafk
 |---|---|
 | `rewards.coins.credited` | `user_id`, `external_txn_id`, `coins`, `expires_at`, `contributions[{rule_id, rule_version, coins}]` (contributions sum to `coins`) |
 | `rewards.coins.clawed_back` | `user_id`, `external_txn_id`, `requested_coins`, `clawed_back_coins`, `shortfall_coins` |
+| `rewards.coins.expired` (S11) | `user_id`, `coins`, `lots`, `expired_at`. No correlation or causation id: it is produced by the expiry job |

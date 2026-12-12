@@ -8,6 +8,8 @@ import com.travelrewards.events.EventJsonMapper;
 import com.travelrewards.events.cardtxn.CardTransactionEventTypes;
 import com.travelrewards.events.cardtxn.CardTransactionPayload;
 import com.travelrewards.events.cardtxn.CardTransactionTopics;
+import com.travelrewards.events.rewards.RewardsEventTypes;
+import com.travelrewards.rewards.jobs.KafkaOutboxSender;
 import com.travelrewards.rewards.txn.CardTransactionEventHandler;
 import java.time.Clock;
 import java.time.Duration;
@@ -240,6 +242,22 @@ class CardTransactionConsumerIntegrationTest {
         assertThat(earnJournals(txn.externalTxnId())).isEqualTo(1);
     }
 
+    @Test
+    void coinsCreditedIsPublishedFromTheOutboxToRewardsEventsKeyedByUser() {
+        Txn txn = newTxn("AIRLINE", 20_000L);
+        send(txn.event(CardTransactionEventTypes.AUTHORIZED));
+        send(txn.event(CardTransactionEventTypes.CLEARED));
+        awaitCoins(txn.userId(), 10);
+
+        ConsumerRecord<String, String> event = awaitRecord(RewardsEventTypes.TOPIC, 3,
+                r -> txn.userId().toString().equals(r.key()) && r.value().contains(RewardsEventTypes.COINS_CREDITED));
+        assertThat(tree(event.value()).get("payload").get("coins").asLong()).isEqualTo(10);
+        assertThat(RetryHeaders.get(event.headers(), KafkaOutboxSender.EVENT_ID_HEADER))
+                .isEqualTo(tree(event.value()).get("event_id").asText());
+        await(() -> jdbc.sql("SELECT COUNT(*)::int FROM outbox WHERE aggregate_id = :u AND published_at IS NULL")
+                .param("u", txn.userId().toString()).query(Integer.class).single() == 0, () -> "outbox drained");
+    }
+
     // ---------------------------------------------------------------- helpers
 
     record Txn(String externalTxnId, UUID cardId, UUID userId, String category, long amountPaise) {
@@ -314,14 +332,21 @@ class CardTransactionConsumerIntegrationTest {
     }
 
     ConsumerRecord<String, String> awaitDlq(Predicate<ConsumerRecord<String, String>> match) {
+        return awaitRecord(CardTransactionTopics.DLQ, 1, match);
+    }
+
+    ConsumerRecord<String, String> awaitRecord(String topic, int partitions, Predicate<ConsumerRecord<String, String>> match) {
         Map<String, Object> config = Map.of(
                 ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, kafka.getBootstrapServers(),
                 ConsumerConfig.GROUP_ID_CONFIG, "test-dlq-reader-" + UUID.randomUUID(),
                 ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
         try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(config, new StringDeserializer(), new StringDeserializer())) {
-            TopicPartition dlq = new TopicPartition(CardTransactionTopics.DLQ, 0);
-            consumer.assign(List.of(dlq));
-            consumer.seekToBeginning(List.of(dlq));
+            List<TopicPartition> tps = new ArrayList<>();
+            for (int p = 0; p < partitions; p++) {
+                tps.add(new TopicPartition(topic, p));
+            }
+            consumer.assign(tps);
+            consumer.seekToBeginning(tps);
             long deadline = System.currentTimeMillis() + 30_000;
             while (System.currentTimeMillis() < deadline) {
                 for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(300))) {
@@ -331,7 +356,7 @@ class CardTransactionConsumerIntegrationTest {
                 }
             }
         }
-        throw new AssertionError("no matching record reached the DLQ within 30s");
+        throw new AssertionError("no matching record reached " + topic + " within 30s");
     }
 
     static void await(BooleanSupplier condition, java.util.function.Supplier<String> describe) {

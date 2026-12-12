@@ -26,6 +26,13 @@ spring:
       ack-mode: manual
 rewards:
   coin-expiry-months: 12
+  jobs:
+    enabled: true
+    outbox-interval: 200ms
+    expiry-interval: 1m
+    sweeper-interval: 30s
+    reconciliation-cron: "0 0 2 * * *"      # nightly, UTC
+    outbox-cleanup-cron: "0 30 3 * * *"
   consumer:
     retry5s-delay: 5s
     retry1m-delay: 1m
