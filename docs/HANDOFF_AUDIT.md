@@ -1,0 +1,75 @@
+# Handoff audit (2026-12-12)
+
+Branch: `handoff/s10-onward`, cut from `main` at `a57fcb0` (tag `session-09`).
+
+## Environment
+| Check | Result |
+|---|---|
+| `java -version` | OpenJDK 21.0.12.1 |
+| `mvn -v` | Maven 3.9.16 |
+| `docker compose version` | v5.5.1 (engine 29.7.2) |
+| `make up` | all 4 containers healthy |
+| `mvn -B verify` | **BUILD SUCCESS** |
+| k6 / jq | installed |
+| Flutter | **not installed** (needed only for S28-S31, which are stretch) |
+| Machine | Apple M1, 8 cores, 8 GiB RAM (recorded for S26 benchmarks) |
+
+## Test counts (from Maven's "Tests run" lines)
+| Module | Tests | STATE.md said |
+|---|---|---|
+| platform-commons | 42 | 42 |
+| events-contract | 17 | 17 expected, "NOT YET RUN" |
+| rewards-service | 119 | 119 expected, "NOT YET RUN" |
+| booking-service | 2 | not listed |
+| payment-simulator | 2 | not listed |
+| spend-simulator | 12 | 12 |
+| **Total** | **194** | |
+
+## Migrations compared with blueprint DDL
+- **rewards (V001-V003):** every table, index, trigger and function in blueprint 5.5 exists. The cross-cutting tables live in V001, as documented in its header.
+- **booking / payment (V001 only):** only `outbox`, `processed_messages` and `idempotency_keys` exist. The booking tables from 5.6 are S15 scope, so their absence is expected.
+
+## Session classification
+| Session | Status | Evidence / gap |
+|---|---|---|
+| S1 Skeleton, Compose, CI | DONE | Smoke tests in each service, CI runs `mvn -B verify`. The `make e2e` target is deferred to S23, when the module exists |
+| S2 Money, IDs, Clock, errors | DONE (note added) | Code and tests existed. `docs/notes/money-and-time.md` was missing; written in this audit |
+| S3 Outbox, dedupe, idempotency | DONE | `OutboxRepositoryTest` proves rollback; `IdempotencyServiceTest` covers the concurrent key case |
+| S4 Ledger | DONE | |
+| S5 Wallet + lots | DONE (tag added) | Delivered inside the `session-06` commit, so it had no tag. `session-05` is now tagged on that commit |
+| S6 Reserve/commit/release/clawback | DONE (note added) | The 200/50 test exists and passes. `docs/notes/concurrency-wallet.md` was missing; written in this audit |
+| S7 Rule engine | DONE | Concurrent cap test exists |
+| S8 events-contract + simulator | DONE | |
+| S9 Txn state machine + earn | DONE | Tests had never been run; they all pass now (17 / 119) |
+| S10-S35 | MISSING | No Kafka consumer, publisher, jobs, auth, APIs, booking domain, saga, e2e, observability, load tests, client or final docs |
+
+Not tied to one session:
+- ADR files exist for 01, 02 and 28-31 only. The build plan required only those at S1. The rest (03-27) are due by S32. I will write each ADR when its session first relies on it.
+- `.gitignore` doesn't cover key material. This will be fixed in S12, before any key handling exists.
+
+## Discrepancies between STATE.md and reality (fixed in STATE.md)
+- The S9 tests were marked "NOT YET RUN": they run green.
+- The "S9 code written without a compiler; expect fix-ups" item is resolved.
+- booking-service and payment-simulator test counts were missing.
+- The doc paths changed: `docs/blueprint.md` and `docs/BUILD_PLAN.md`, moved (not copied) from `docs/blueprint/`.
+
+## Ordered work plan
+Follows the plan's order, with the MVP cut line from HANDOFF 5.1:
+1. S10 Idempotent Kafka consumer, retry topics, DLQ, replay tool
+2. S11 Outbox publisher, expiry job, reservation sweeper, reconciliation
+3. S12 Auth (users, RS256 JWT, refresh rotation, service tokens)
+4. S13 Rewards REST API + internal reservation endpoints
+5. S14 Payment simulator with chaos knobs
+6. S15-S18 Booking core
+7. S19-S23 Saga, then the e2e invariant suite
+8. S26 Load numbers (k6, measured on the machine above)
+9. S32 README, architecture, runbook; S35 interview notes
+10. Then, if time allows: S24, S25, S33, S34, S27. Flutter (S28-S31) needs the SDK installed.
+
+## Needs from the human
+- **Branch workflow:** work happens on `handoff/s10-onward`, with session tags on that branch. Tell me if you'd rather I commit straight to `main`, as earlier sessions did.
+- **Flutter SDK:** install it only if you want S28-S31. Otherwise those sessions are cut.
+- Nothing else blocks right now. JWT signing keys will be generated locally at runtime or test time and never committed.
+
+## Blockers
+None.

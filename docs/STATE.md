@@ -1,4 +1,6 @@
-# STATE.md (after S9)
+# STATE.md (after S9 + handoff audit)
+
+Docs: docs/blueprint.md (architecture/ADRs/DDL), docs/BUILD_PLAN.md (sessions), docs/HANDOFF.md (brief), docs/HANDOFF_AUDIT.md (audit).
 
 ## Modules
 - platform-commons   Spring-context/web/jdbc library                                   package com.travelrewards.commons
@@ -70,13 +72,9 @@ Topic `rewards.events.v1`; envelope eventId = Ids.newId(clock), aggregateType "c
 postgres:16 host 5433 (rewards_db, booking_db, payment_db); redis 6379; kafka (apache/kafka:3.9.0) localhost:9092 / kafka:19092; kafka-ui http://localhost:8090. Make targets: up, down, reset, logs, ps, build, test, verify, verify-env.
 
 ## Tests (Maven's own "Tests run" line is the truth)
-Verified before S9: platform-commons 42, rewards-service 71, events-contract 15, spend-simulator 12.
-S9 additions, NOT YET RUN (expected totals, verify locally):
-- events-contract: +2 (RewardsEventsRoundTripTest) -> 17
-- rewards-service: RewardActionTest still 2 tests (one rewritten to ADR-05 numbers); TxnTransitionsTest 32 invocations (24 matrix + 1 coverage + 1 completeness + 1 wire-name + 4 unknown-name + 1 null); CardTransactionEventHandlerTest 16 (Testcontainers Postgres) -> 71 + 48 = 119
+Verified 2026-12-12 (handoff audit, `mvn -B verify` green): platform-commons 42, events-contract 17, rewards-service 119, booking-service 2, payment-simulator 2, spend-simulator 12 = 194.
 
 ## Known issues / TODOs
-- S9 code was written without a compiler for the Spring/JDBC classes (only the pure txn classes were compiled and exercised in the sandbox). Expect a possible fix-up loop.
 - Rule windows and cap periods use processing time (Clock), not the event's occurred_at; replaying history is judged by today's rules.
 - Earn amount comes from the AUTHORIZED event's stored amount; a CLEARED with a different amount is not applied.
 - Simulator user ids are random; the S12/S13 demo needs the simulator to emit events for a known registered user (add a --user-ids flag then).
