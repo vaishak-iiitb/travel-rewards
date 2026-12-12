@@ -39,10 +39,22 @@ public class SpendEventSequenceGenerator {
         this.random = new Random(config.seed());
         this.cardIds = new ArrayList<>();
         this.userIds = new ArrayList<>();
-        for (int i = 0; i < config.userCount(); i++) {
-            userIds.add(UUID.randomUUID());
-            cardIds.add(UUID.randomUUID());
+        if (!config.userIds().isEmpty()) {
+            // Known users: one card each, with an id derived from the user id so reruns reuse the same card.
+            for (UUID userId : config.userIds()) {
+                userIds.add(userId);
+                cardIds.add(cardIdFor(userId));
+            }
+        } else {
+            for (int i = 0; i < config.userCount(); i++) {
+                userIds.add(UUID.randomUUID());
+                cardIds.add(UUID.randomUUID());
+            }
         }
+    }
+
+    static UUID cardIdFor(UUID userId) {
+        return UUID.nameUUIDFromBytes(("simulated-card:" + userId).getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     public List<GeneratedEvent> generate() {
@@ -54,7 +66,7 @@ public class SpendEventSequenceGenerator {
     }
 
     private List<GeneratedEvent> generateOneTransaction() {
-        int userIndex = random.nextInt(config.userCount());
+        int userIndex = random.nextInt(userIds.size());
         UUID userId = userIds.get(userIndex);
         UUID cardId = cardIds.get(userIndex);
         CardTransactionPayload payload = randomPayload(cardId, userId);

@@ -99,4 +99,23 @@ class SpendEventSequenceGeneratorTest {
 
         assertThat(largeCount).isGreaterThan(smallCount * 50); // 1000 vs 10 transactions - should scale roughly linearly
     }
+
+    @Test
+    void knownUserIdsAreUsedWithAStableCardPerUser() {
+        java.util.UUID a = java.util.UUID.fromString("0190a000-0000-7000-8000-000000000001");
+        java.util.UUID b = java.util.UUID.fromString("0190a000-0000-7000-8000-000000000002");
+        SimulatorConfig config = SimulatorConfig.parse(new String[] {"--count=40", "--seed=3", "--user-ids=" + a + ", " + b});
+        List<GeneratedEvent> events = new SpendEventSequenceGenerator(config).generate();
+
+        assertThat(events).extracting(e -> e.payload().userId()).containsOnly(a, b).contains(a, b);
+        assertThat(events).filteredOn(e -> e.payload().userId().equals(a))
+                .extracting(e -> e.payload().cardId()).containsOnly(SpendEventSequenceGenerator.cardIdFor(a));
+        assertThat(SpendEventSequenceGenerator.cardIdFor(a)).isNotEqualTo(SpendEventSequenceGenerator.cardIdFor(b));
+    }
+
+    @Test
+    void malformedUserIdsAreRejected() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> SimulatorConfig.parse(new String[] {"--user-ids=nope"}))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("--user-ids");
+    }
 }
