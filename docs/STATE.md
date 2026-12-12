@@ -1,4 +1,4 @@
-# STATE.md (after S11)
+# STATE.md (after S12)
 
 Docs: docs/blueprint.md (architecture/ADRs/DDL), docs/BUILD_PLAN.md (sessions), docs/HANDOFF.md (brief), docs/HANDOFF_AUDIT.md (audit).
 
@@ -32,7 +32,9 @@ rewards/   (S9, new)
 validation/ EventSchemaValidator, SchemaValidationException (hand-rolled; not yet wired into any consumer)
 ```
 
-## platform-commons (com.travelrewards.commons) - unchanged
+## platform-commons (com.travelrewards.commons)
+S12: `security/` PemKeys (load/generate/toPem RSA PEM), JwtSupport.encoder(pub, priv, kid) / decoder(pub, clock, issuer, audience, extraValidators...) (RS256 pinned, zero clock skew, iss+aud checked), ServiceTokenIssuer(encoder, clock, serviceName, audience, scopes, ttl).token() (cached until <1/4 TTL left; for booking-service in S17), CurrentUser.id() (UUID from JWT sub).
+S12: GlobalExceptionHandler extends ResponseEntityExceptionHandler; ProblemDetail property is `error_code` (was errorCode); 401 UnauthorizedException, 404, 409, 422 (incl. @Valid -> VALIDATION_FAILED + `fields` map with snake_case keys), other DomainException 400, anything else 500 (logged, generic detail).
 S11: `OutboxPublisher(JdbcClient, DataSource, OutboxSender, Clock, batchSize)`.publishBatch() (pg_try_advisory_xact_lock leader + FOR UPDATE SKIP LOCKED, id order, stop at first failed send) / cleanup(Duration) / unpublishedCount() / oldestUnpublishedAge() / isPublished(eventId); `OutboxSender` (sync send, throw = not sent); `OutboxRow`.
 `Money` (long minor, percentBps floors), `Ids.newId(Clock)` UUIDv7, `TimeConfig`, error types (`DomainException`, `ConflictException`, `InsufficientBalanceException`, `NotFoundException`, `ValidationException`, `GlobalExceptionHandler`), `CorrelationIdFilter`, `OutboxRepository.append(OutboxRecord)` (+existsByEventId, countUnpublished), `OutboxRecord(eventId, topic, aggregateType, aggregateId, payloadJson[, headersJson])`, `ProcessedMessageRepository.tryInsert`, `IdempotencyService`, `RequestHasher`.
 
@@ -58,6 +60,14 @@ txn/      (S9, new)
   HandlingOutcome(TransitionResult result, EarnDecision earn, ClawbackResult clawback) ; HandlingOutcome.of(result)
   CardTransactionEventHandler(CardTransactionRepository, ProcessedMessageRepository, UserCardProvisioner, EarnService, Clock, DataSource).handle(EventEnvelope<CardTransactionPayload>) -> HandlingOutcome   ONE transaction
      first step: processed_messages.tryInsert(CONSUMER="rewards.card-transactions", eventId) -> 0 rows = DUPLICATE; only APPLIED commits (all else rolls back, incl. the dedupe row)
+auth/  (S12)
+  AuthProperties (auth.*: keys-dir, dev-generate-keys, access-ttl 15m, refresh-ttl 30d, bcrypt-strength 12, issuer travel-rewards, audience travel-rewards-api, service-issuer booking-service, service-audience rewards-service)
+  JwtKeys.load(props): user + service key pairs from keys-dir PEM files, or ephemeral when dev-generate-keys
+  UserRepository, RefreshTokenRepository (sha256 hash stored, never the token), AccessTokenIssuer (sub=userId, scope user, jti, no PII)
+  AccessTokenDenylist  Redis auth:denylist:<jti> TTL = token remaining life; fail-open; also an OAuth2TokenValidator
+  AuthService register/login (dummy BCrypt on unknown email)/refresh (rotate; reuse of a ROTATED token -> revoke whole family)/logout (revoke family + denylist jti)
+  AuthController POST /api/auth/{register,login,refresh,logout}; MeController GET /api/me, GET /api/users/{id} (404 unless caller); InternalPingController GET /internal/ping
+  SecurityConfig: user decoder @Primary (+denylist); serviceJwtDecoder; FilterChains (only in servlet web apps): @Order(1) /internal/** needs SCOPE_rewards:reserve (service token), @Order(2) rest needs SCOPE_user; stateless, no CSRF (bearer only)
 config/RewardsWiringConfig  @Bean for every repository/service above + the handler (domain classes stay annotation-free)
 messaging/  (S10)
   CardTransactionListener   3 @KafkaListener containers: card-txn-main (concurrency ${rewards.consumer.main-concurrency:3}), card-txn-retry-5s, card-txn-retry-1m; autoStartup ${rewards.consumer.listeners-enabled:true}; manual ack after process()
@@ -81,7 +91,7 @@ jobs/  (S11)
 Rewards events (CoinsCredited, CoinsClawedBack, CoinsExpired) are published from the outbox to rewards.events.v1 (key userId) by the S11 publisher.
 
 ## DB / Flyway
-rewards: V001 (outbox, processed_messages, idempotency_keys), V002 (full rewards schema), V003 (3 seed rules: travel-5x, base-1x, welcome-bonus). No new migration in S9. booking/payment: V001 only.
+rewards: V001 (outbox, processed_messages, idempotency_keys), V002 (full rewards schema), V003 (3 seed rules: travel-5x, base-1x, welcome-bonus), V004 (refresh_tokens: family_id, token_hash UNIQUE, status ACTIVE/ROTATED/REVOKED). booking/payment: V001 only.
 Seed outcomes at clock 2026-06-15: AIRLINE 20,000p -> 10 coins; DINING 50,000p -> 105; GROCERY 10,000p -> 1; GROCERY 99p -> 0.
 
 ## Outbox events produced (S9; published to Kafka by S11)
@@ -91,10 +101,11 @@ Topic `rewards.events.v1`; envelope eventId = Ids.newId(clock), aggregateType "c
 Names in events-contract `CardTransactionTopics` (MAIN, RETRY_5S, RETRY_1M, DLQ). `card.transactions.v1` (6p), `card.transactions.retry.5s` (6p), `card.transactions.retry.1m` (6p), `card.transactions.dlq` (1p), `rewards.events.v1` (3p, published by the outbox publisher; types credited / clawed_back / expired). Created by rewards-service NewTopic beans and by spend-simulator's `KafkaTopics.ensureExist`. Consumer group `rewards-service`; DLQ replay group `rewards-dlq-replay`. Headers: docs/event-contracts.md.
 
 ## Infra (docker-compose)
-postgres:16 host 5433 (rewards_db, booking_db, payment_db); redis 6379; kafka (apache/kafka:3.9.0) localhost:9092 / kafka:19092; kafka-ui http://localhost:8090. Make targets: up, down, reset, logs, ps, build, test, verify, verify-env, simulate (ARGS="..."), replay-dlq. rewards-service env: DB_URL, DB_USER, DB_PASSWORD, KAFKA_BOOTSTRAP_SERVERS (default localhost:9092).
+postgres:16 host 5433 (rewards_db, booking_db, payment_db); redis 6379; kafka (apache/kafka:3.9.0) localhost:9092 / kafka:19092; kafka-ui http://localhost:8090. Make targets: up, down, reset, logs, ps, build, test, verify, verify-env, simulate (ARGS="..."), replay-dlq, keys (scripts/gen-keys.sh -> ops/keys, gitignored). rewards-service env: DB_URL, DB_USER, DB_PASSWORD, KAFKA_BOOTSTRAP_SERVERS (default localhost:9092), REDIS_HOST/REDIS_PORT, AUTH_KEYS_DIR (default ops/keys), AUTH_DEV_GENERATE_KEYS (default false). JSON over HTTP is snake_case, nulls omitted.
 
 ## Tests (Maven's own "Tests run" line is the truth)
-Verified 2026-12-12 after S11, `mvn -B verify` green: platform-commons 50, events-contract 18, rewards-service 162, booking-service 2, payment-simulator 2, spend-simulator 12 = 246.
+Verified 2026-12-12 after S12, `mvn -B verify` green: platform-commons 62, events-contract 18, rewards-service 175, booking-service 2, payment-simulator 2, spend-simulator 12 = 271.
+S12 added: AuthIntegrationTest 13 (Postgres + Redis containers, MutableClock), JwtSupportTest 7, GlobalExceptionHandlerTest 5. Tests use auth.dev-generate-keys=true (src/test/resources/config/application.yml).
 S10 added: RetryRoutingTest 10, BackoffTest 5, CardTransactionProcessorTest 10, CardTransactionConsumerIntegrationTest 8 (Testcontainers Kafka cp-kafka:7.6.1 + Postgres, ~40s).
 
 ## Known issues / TODOs
@@ -106,3 +117,5 @@ S10 added: RetryRoutingTest 10, BackoffTest 5, CardTransactionProcessorTest 10, 
 - EventSchemaValidator is wired into the rewards consumer, not into the simulator (producer).
 - Consumer under a DB outage: each attempt can block for Hikari's 30s connection timeout; 100-record batches can then exceed max.poll.interval.ms -> rebalance + redelivery (safe, noisy). See docs/notes/consumer-reliability.md.
 - Spring Boot 3.5.0 pinned.
+- Test shutdown noise (since S11): the scheduled outbox poll can fire after the Postgres container stops ("rollback exception" log), and a surefire fork waits 30s for a lingering non-daemon thread. No test fails; not yet chased.
+- Denylist fails open: if Redis is down, a logged-out access token stays valid until it expires (max 15 min). Refresh tokens are still revoked in Postgres.

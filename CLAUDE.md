@@ -38,6 +38,7 @@ cd rewards-service && mvn spring-boot:run      # :8081; booking-service :8082, p
 # After make build: publish card-txn events / replay the DLQ (then exits)
 make simulate ARGS="--count=500 --duplicate-pct=0.1 --seed=42"
 make replay-dlq
+make keys          # RSA key pairs into ops/keys (gitignored); services read AUTH_KEYS_DIR
 ```
 Trust Maven's own "Tests run" line for test counts.
 
@@ -53,7 +54,7 @@ Maven multi-module monorepo (ADR-28), Java 21, Spring Boot 3.5.0 parent as the B
 - `booking-service` (booking_db) and `payment-simulator` (payment_db): only skeletons (V001 migrations).
 - `spend-simulator`: a seeded, deterministic CLI that generates events and creates the Kafka topics.
 
-Data flow: spend-simulator -> Kafka `card.transactions.v1` -> rewards consumer (S10, not built yet) -> handler -> ledger/wallet + outbox -> outbox publisher (S11) -> `rewards.events.v1`.
+Data flow: spend-simulator -> Kafka `card.transactions.v1` -> rewards consumer (`messaging`) -> handler -> ledger/wallet + outbox -> outbox publisher (`jobs`) -> `rewards.events.v1`. The REST API is JWT-protected (`auth`): user tokens for `/api/**`, service tokens for `/internal/**`.
 
 Each service has its own database in one Postgres instance (`ops/postgres/init.sql` creates them). Each schema is owned by that service's Flyway migrations (`src/main/resources/db/migration`, `V00N__*.sql`).
 

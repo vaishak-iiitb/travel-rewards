@@ -9,6 +9,14 @@ spring:
     password: ${DB_PASSWORD:postgres}
   flyway:
     enabled: true
+  jackson:
+    property-naming-strategy: SNAKE_CASE   # public JSON is snake_case, like the event contracts
+    default-property-inclusion: non_null
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 500ms
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     consumer:
@@ -24,6 +32,11 @@ spring:
         enable.idempotence: true
     listener:
       ack-mode: manual
+auth:
+  keys-dir: ${AUTH_KEYS_DIR:ops/keys}
+  dev-generate-keys: ${AUTH_DEV_GENERATE_KEYS:false}
+  access-ttl: 15m
+  refresh-ttl: 30d
 rewards:
   coin-expiry-months: 12
   jobs:
@@ -49,3 +62,6 @@ management:
     health:
       probes:
         enabled: true
+  health:
+    redis:
+      enabled: false   # Redis is non-critical here (denylist fails open), so it must not fail readiness

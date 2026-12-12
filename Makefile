@@ -1,4 +1,4 @@
-.PHONY: up down reset logs ps build test verify verify-env simulate replay-dlq
+.PHONY: up down reset logs ps build test verify verify-env simulate replay-dlq keys
 	
 up: ## start Postgres, Redis, Kafka, Kafka UI
 	docker compose up -d --wait
@@ -33,3 +33,6 @@ simulate: ## publish card-txn events, e.g. make simulate ARGS="--count=500 --dup
 
 replay-dlq: ## re-send records in card.transactions.dlq to their original topic, then exit (needs make build)
 	java -jar rewards-service/target/rewards-service-0.1.0-SNAPSHOT.jar --rewards.dlq.replay=true --rewards.consumer.listeners-enabled=false --spring.main.web-application-type=none
+
+keys: ## generate local RS256 JWT key pairs into ops/keys (gitignored)
+	./scripts/gen-keys.sh ops/keys

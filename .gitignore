@@ -8,3 +8,11 @@ target/
 node_modules/
 build/
 .dart_tool/
+
+# Signing keys and local secrets (S12): never commit
+ops/keys/
+*.pem
+*.key
+*.p12
+*.jks
+.env.*
