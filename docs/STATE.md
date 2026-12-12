@@ -1,4 +1,4 @@
-# STATE.md (after S22)
+# STATE.md (after S23)
 
 Docs: docs/blueprint.md (architecture/ADRs/DDL), docs/BUILD_PLAN.md (sessions), docs/HANDOFF.md (brief), docs/HANDOFF_AUDIT.md (audit).
 
@@ -169,6 +169,12 @@ config/  BookingConfig: ZoneId bookingZone (booking.seed.zone, Asia/Kolkata), be
 ```
 Env: DB_URL/DB_USER/DB_PASSWORD, REDIS_HOST/REDIS_PORT, AUTH_KEYS_DIR (user public + service key pair), REWARDS_BASE_URL, PAYMENT_BASE_URL, PAYMENT_API_KEY. Docs: docs/api/booking-search.md, docs/api/booking.md, notes search-and-caching / inventory-concurrency / hold-expiry / api-idempotency, ADR-17, ADR-18, ADR-26. Demo: scripts/demo-booking.sh.
 
+## e2e-tests (S23; Maven profile `e2e`, not in the default build)
+`make e2e` = make build + `mvn -B -Pe2e -pl e2e-tests test`. No dependency on project modules (HTTP + JDBC only).
+support/: Stack (Testcontainers Postgres w/ ops/postgres/init.sql, cp-kafka 7.6.1, redis:7; the 3 jars as processes on free ports; fresh keys under target/e2e/keys; booking saga timings shortened via args), ServiceProcess (start/kill=SIGKILL/freeze=SIGSTOP/thaw/restart, logs target/e2e/logs), Api (register/login, earn via spend-simulator jar, wallet, freshBucket(seats), book, awaitOutcome, awaitStepStarted (step log), chaos/chaosOff), Invariants.assertAll (quiesce, 6 invariants across 3 DBs, appends target/e2e-report.md), Db, Wait, Keys.
+Scenarios: E01 happy/decline/too many coins; E02 lost authorize response, 503 storm, random declines; E03 rewards down, Kafka paused; E04 kill -9 booking at reserve/authorize/commit/capture, rewards mid-reserve, payment mid-authorize; E05 10 buyers / 3 seats / coins for 2; E99 checker self-test (4 tamperings).
+Kept run: docs/e2e-report.md (19 tests green, 190 s wall for `make e2e`, Apple M1 8 GiB, 2026-12-13).
+
 ## DB / Flyway
 rewards: V001 (outbox, processed_messages, idempotency_keys), V002 (full rewards schema), V003 (3 seed rules: travel-5x, base-1x, welcome-bonus), V004 (refresh_tokens: family_id, token_hash UNIQUE, status ACTIVE/ROTATED/REVOKED), V005 (keyset indexes ledger_entries(account_id, id), card_transactions(user_id, authorized_at DESC, id DESC), earn_decisions(card_transaction_id); drops the two indexes they replace), V006 (released_booking_refs tombstones). payment: V001, V002 (payments: merchant_ref UNIQUE, status CHECK, decline_code iff DECLINED; voided_references tombstones). booking: V001, V002 (full blueprint 5.6 schema: flight_schedules/instances, fare_buckets, bookings, holds, passengers, tickets, saga_instances, saga_step_log, payment_attempts), V003 (14 TR schedules with fixed UUIDs), V004 (passengers.seq, UNIQUE (booking_id, seq), drops idx_passengers_booking), V005 (saga_state_known CHECK, step outcomes CHECK STARTED/SUCCEEDED/SKIPPED/FAILED/RETRYING, append-only trigger on saga_step_log, idx_saga_due over CONFIRMED/COMPENSATED), V006 (ticket_no_seq from 1000000, bookings_pnr_format CHECK Crockford 6).
 Seed outcomes at clock 2026-06-15: AIRLINE 20,000p -> 10 coins; DINING 50,000p -> 105; GROCERY 10,000p -> 1; GROCERY 99p -> 0.
@@ -184,7 +190,7 @@ postgres:16 host 5433 (rewards_db, booking_db, payment_db); redis 6379; kafka (a
 
 ## Tests (Maven's own "Tests run" line is the truth)
 Verified 2026-12-13 after S22, `mvn -B verify` green: platform-commons 71, events-contract 18, rewards-service 194, booking-service 130, payment-simulator 37, spend-simulator 14 = 464.
-S21 added SagaStepsTest 10; S22 added SagaRecoveryTest 7 (crash before/after every forward step and compensation, post-pivot retries, expired reservation -> stuck, 20 concurrent runners). Fakes: saga/steps/FakeRewards, FakePayments.
+S21 added SagaStepsTest 10; S22 added SagaRecoveryTest 7; S23: e2e-tests 19 (separate, `make e2e`, not counted above) (crash before/after every forward step and compensation, post-pivot retries, expired reservation -> stuck, 20 concurrent runners). Fakes: saga/steps/FakeRewards, FakePayments.
 S19 added: SagaTransitionsTest 32 (29-row table), SagaBackoffTest 2, SagaOrchestratorTest 16 (fake steps, Postgres, Hikari 8 / barrier 8).
 S18 added: BookingApiIntegrationTest 15 (HTTP + Postgres + Redis, real RS256 tokens, fake wallet), HttpRewardsWalletClientTest 4 (JDK HttpServer stub), IdempotentExecutorTest +1 (isCompleted), RequestHasherTest +1 (java.time regression).
 S17 added: HoldExpiryTest 5 (fake-clock expiry, extend, batch limit, 8 concurrent sweepers on 600 holds, expiry-vs-confirm race x1000).
@@ -202,7 +208,7 @@ S10 added: RetryRoutingTest 10, BackoffTest 5, CardTransactionProcessorTest 10, 
 - IdempotentExecutor suits local-DB actions only; booking's saga (remote calls) needs a stored-phase variant (S19/S20). IdempotentExecutor.isCompleted lets a controller skip a remote pre-check on replay.
 - Booking validates user tokens without rewards' denylist: a logged-out token stays usable at booking for <= 15 min (coin bookings are re-checked by rewards; cash-only are not).
 - The replayed 202 body is the original (PENDING) by design; GET shows the live status.
-- A coin reservation (3600s) or authorization (7d) that expires before commit/capture leaves the saga retrying forever and counted in booking.saga.stuck; resolution is manual (notes/saga-recovery.md). No end-to-end test yet with the real services (S23).
+- A coin reservation (3600s) or authorization (7d) that expires before commit/capture leaves the saga retrying forever and counted in booking.saga.stuck; resolution is manual (notes/saga-recovery.md).
 - Booking's own API does not shed load yet (no 429/503 + Retry-After); breaker/bulkhead settings are ADR-23 defaults, not tuned (S26 measures first).
 - Spring's JdkClientHttpRequestFactory reports a read timeout as ResourceAccessException or a bare CancellationException (fix 22dccde); S20's clients must treat both as an ambiguous timeout.
 - Hold expiry lags by up to one sweep interval (5s) past expires_at; confirm refuses at expires_at regardless, so the lag only delays seats returning to sale.

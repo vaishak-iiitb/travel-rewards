@@ -36,4 +36,15 @@
     <resilience4j.version>2.3.0</resilience4j.version>
     <wiremock.version>3.13.1</wiremock.version>
   </properties>
+
+  <profiles>
+    <!-- S23: the end-to-end suite runs the three built service jars as processes (make e2e).
+         Not in the default build: it needs `make build` first and takes minutes. -->
+    <profile>
+      <id>e2e</id>
+      <modules>
+        <module>e2e-tests</module>
+      </modules>
+    </profile>
+  </profiles>
 </project>

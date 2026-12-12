@@ -1,4 +1,4 @@
-.PHONY: up down reset logs ps build test verify verify-env simulate replay-dlq keys
+.PHONY: up down reset logs ps build test verify verify-env simulate replay-dlq keys e2e
 	
 up: ## start Postgres, Redis, Kafka, Kafka UI
 	docker compose up -d --wait
@@ -36,3 +36,8 @@ replay-dlq: ## re-send records in card.transactions.dlq to their original topic,
 
 keys: ## generate local RS256 JWT key pairs into ops/keys (gitignored)
 	./scripts/gen-keys.sh ops/keys
+
+e2e: build ## end-to-end failure-injection suite: the three service jars as processes on Testcontainers infra (needs Docker; ~5 min)
+	rm -f e2e-tests/target/e2e-report.md
+	mvn -B -Pe2e -pl e2e-tests test
+	@echo "report: e2e-tests/target/e2e-report.md   service logs: e2e-tests/target/e2e/logs/"

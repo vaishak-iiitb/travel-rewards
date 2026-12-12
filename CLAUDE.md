@@ -39,6 +39,7 @@ cd rewards-service && mvn spring-boot:run      # :8081; booking-service :8082, p
 make simulate ARGS="--count=500 --duplicate-pct=0.1 --seed=42"
 make replay-dlq
 make keys          # RSA key pairs into ops/keys (gitignored); services read AUTH_KEYS_DIR
+make e2e           # builds, then runs e2e-tests (profile e2e): the 3 jars as processes + fault injection, ~3-4 min
 ./scripts/demo-rewards.sh        # end-to-end API demo (service running with AUTH_KEYS_DIR=ops/keys)
 ./scripts/service-token.sh       # a 5-min booking-service token for /internal/** calls
 ./scripts/demo-booking.sh        # earn coins, search, book with a retry (rewards :8081 + booking :8082 running)
@@ -59,6 +60,7 @@ Maven multi-module monorepo (ADR-28), Java 21, Spring Boot 3.5.0 parent as the B
 - `payment-simulator` (payment_db): a simulated card gateway: authorize/capture/void/refund with Idempotency-Key, and runtime chaos knobs at `/admin/chaos` (see `docs/api/payments.md`).
 - `booking-service` (booking_db): flight schedules seeded into 90 days of instances and fare buckets, and public search behind a Redis cache-aside (`docs/api/booking-search.md`); seat holds with a conditional-decrement counter (`inventory`) and a SKIP LOCKED expiry sweeper (`jobs`); `POST /api/bookings` (202, idempotent per user; validates rewards-issued user JWTs with the public key only) writes booking + passengers + the first `saga_instances` row in one transaction (`bookings`, `docs/api/booking.md`). An orchestrated saga (`saga`, `saga/steps`) then drives it to CONFIRMED or FAILED: state in `saga_instances`, one step per claim (version + lease), started right after the 202 and resumed by a 1 s recovery runner in `jobs`; outcomes go out as `booking.events.v1` through the outbox.
 - `spend-simulator`: a seeded, deterministic CLI that generates events and creates the Kafka topics.
+- `e2e-tests` (only with `-Pe2e`): starts the built jars as OS processes and checks the six invariants across all three DBs after each fault scenario. See `docs/testing-strategy.md` and `docs/failure-modes.md`.
 
 Data flow: spend-simulator -> Kafka `card.transactions.v1` -> rewards consumer (`messaging`) -> handler -> ledger/wallet + outbox -> outbox publisher (`jobs`) -> `rewards.events.v1`. The REST API is JWT-protected (`auth`): user tokens for `/api/**`, service tokens for `/internal/**`.
 

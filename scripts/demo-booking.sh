@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# S18 demo: a user earns coins, finds a flight, and books it paying part in coins, with an
-# Idempotency-Key. The booking is accepted (202, PENDING); the saga that takes seats, coins and
-# payment arrives in S19-S21, so the booking stays PENDING for now.
+# A user earns coins, finds a flight, and books it paying part in coins, with an Idempotency-Key.
+# The booking is accepted (202, PENDING); the saga then holds seats, reserves coins, authorizes the
+# card, issues the ticket, commits the coins and captures the payment, ending CONFIRMED (S22).
 #
 # Everything is simulated: no real cards, money or airline. Prerequisites:
 #   make up && make keys && make build
 #   AUTH_KEYS_DIR=ops/keys java -jar rewards-service/target/rewards-service-0.1.0-SNAPSHOT.jar
+#   java -jar payment-simulator/target/payment-simulator-0.1.0-SNAPSHOT.jar
 #   AUTH_KEYS_DIR=ops/keys java -jar booking-service/target/booking-service-0.1.0-SNAPSHOT.jar
 # Tools: curl, jq, java. Expected output: docs/notes/api-idempotency.md ("Demo").
 set -euo pipefail
@@ -73,8 +74,17 @@ for attempt in first retry; do
 done
 ID=$(jq -r .id "$TMP/b")
 
+step "Wait for the saga to finish"
+for _ in $(seq 1 60); do
+  STATUS=$(curl -fsS "${AUTH[@]}" "$BOOKING/api/bookings/$ID" | jq -r .status)
+  [ "$STATUS" != "PENDING" ] && break
+  sleep 0.5
+done
+echo "status=$STATUS"
+
 step "The booking, as its owner sees it"
-curl -fsS "${AUTH[@]}" "$BOOKING/api/bookings/$ID" | jq '{id, status, flight: .flight.flight_no, passengers: [.passengers[].first_name], saga, timeline}'
+curl -fsS "${AUTH[@]}" "$BOOKING/api/bookings/$ID" | jq '{id, status, pnr, flight: .flight.flight_no, passengers: [.passengers[].first_name], saga: .saga.state, timeline: [.timeline[] | "\(.step) \(.direction) \(.outcome)"]}'
+echo "wallet after: $(curl -fsS "${AUTH[@]}" "$REWARDS/api/wallet" | jq -c '{available, reserved}')"
 
 step "History (newest first)"
 curl -fsS "${AUTH[@]}" "$BOOKING/api/bookings?limit=5" | jq -c '{items: [.items[] | {id, status, flight_no}], next_cursor}'
