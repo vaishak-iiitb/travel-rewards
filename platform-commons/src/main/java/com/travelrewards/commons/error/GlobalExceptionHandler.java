@@ -4,7 +4,11 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.core.MethodParameter;
 import org.springframework.http.HttpHeaders;
+import org.springframework.validation.method.ParameterValidationResult;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
@@ -54,6 +58,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return problem(HttpStatus.UNPROCESSABLE_ENTITY, ex);
     }
 
+    @ExceptionHandler(BadRequestException.class)
+    public ProblemDetail handleBadRequest(BadRequestException ex) {
+        return problem(HttpStatus.BAD_REQUEST, ex);
+    }
+
     @ExceptionHandler(DomainException.class)
     public ProblemDetail handleOtherDomain(DomainException ex) {
         return problem(HttpStatus.BAD_REQUEST, ex);
@@ -80,6 +89,34 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         pd.setProperty("error_code", "VALIDATION_FAILED");
         pd.setProperty("fields", fields);
         return ResponseEntity.unprocessableEntity().headers(headers).body(pd);
+    }
+
+    /**
+     * Constraint annotations on {@code @RequestParam}/{@code @PathVariable} (Spring 6.1 built-in method
+     * validation): same 422 shape as a body failure, keyed by the parameter name as sent.
+     */
+    @Override
+    protected ResponseEntity<Object> handleHandlerMethodValidationException(HandlerMethodValidationException ex,
+                                                                            HttpHeaders headers, HttpStatusCode status,
+                                                                            WebRequest request) {
+        Map<String, String> fields = new LinkedHashMap<>();
+        for (ParameterValidationResult result : ex.getParameterValidationResults()) {
+            String name = parameterName(result.getMethodParameter());
+            result.getResolvableErrors().forEach(e -> fields.putIfAbsent(name, e.getDefaultMessage()));
+        }
+        ProblemDetail pd = ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, "Request validation failed");
+        pd.setProperty("error_code", "VALIDATION_FAILED");
+        pd.setProperty("fields", fields);
+        return ResponseEntity.unprocessableEntity().headers(headers).body(pd);
+    }
+
+    private static String parameterName(MethodParameter parameter) {
+        RequestParam rp = parameter.getParameterAnnotation(RequestParam.class);
+        if (rp != null && !rp.name().isEmpty()) {
+            return rp.name();
+        }
+        String name = parameter.getParameterName();
+        return name == null ? "arg" + parameter.getParameterIndex() : snake(name);
     }
 
     /** Field names in the same snake_case the JSON bodies use (refreshToken -> refresh_token). */
