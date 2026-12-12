@@ -51,15 +51,14 @@
 
   <build>
     <plugins>
+      <!-- Repackage into a self-contained executable jar (dependencies included),
+           so `java -jar spend-simulator/target/spend-simulator-*.jar` works.
+           The plain maven-jar-plugin manifest had no classpath for kafka-clients. -->
       <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-jar-plugin</artifactId>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
         <configuration>
-          <archive>
-            <manifest>
-              <mainClass>com.travelrewards.spend.SpendSimulatorMain</mainClass>
-            </manifest>
-          </archive>
+          <mainClass>com.travelrewards.spend.SpendSimulatorMain</mainClass>
         </configuration>
       </plugin>
     </plugins>
