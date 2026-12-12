@@ -1,4 +1,4 @@
-# STATE.md (after S15)
+# STATE.md (after S16)
 
 Docs: docs/blueprint.md (architecture/ADRs/DDL), docs/BUILD_PLAN.md (sessions), docs/HANDOFF.md (brief), docs/HANDOFF_AUDIT.md (audit).
 
@@ -120,6 +120,11 @@ flights/ FareTemplate.DEFAULT (ECONOMY Q30 x1.0 / M40 x1.4 / Y50 x2.0, PREMIUM_E
            cache-aside key search:v1:{o}:{d}:{date}:{cabin}; ttl 45s +/- 15s jitter; SingleFlight per key; pax/departed/sort/page applied after cache
          FlightSearchController GET /api/flights/search (public): 422 SAME_ORIGIN_AND_DESTINATION / INVALID_CABIN / INVALID_SORT / DATE_OUT_OF_RANGE / VALIDATION_FAILED
 cache/   SingleFlight<T>.run(key, loader); SearchCache (StringRedisTemplate, fail-open, metric booking.search.cache{result=hit|miss|error})
+inventory/ (S16) HoldStatus {ACTIVE, CONFIRMED, RELEASED, EXPIRED}; Hold(id, fareBucketId, bookingId, quantity, status, expiresAt, hardExpiresAt)
+         FareBucketRepository.tryReserve(bucket, n) -> OptionalInt (conditional UPDATE ... WHERE seats_available >= n RETURNING) / restore / seatsAvailable
+         HoldRepository: tryInsert (ON CONFLICT booking_id DO NOTHING), confirm(id, now) (ACTIVE and expires_at > now), endActive(id, target) RETURNING, extend (LEAST hard cap), expireDue(now, limit) (SKIP LOCKED)
+         HoldService(holds, buckets, Clock, ttl 10m, hardCap 15m, DataSource): create(bookingId, bucketId, qty) (idempotent per booking; 409 SOLD_OUT / HOLD_CONFLICT), confirm -> boolean, release -> boolean, extend -> Optional<Instant>, expireDue(limit) -> List<Hold> (for the S17 sweeper), get
+         InventoryInvariant.violations() -> List<Violation> (invariant 1 as a query)
 config/  BookingConfig: ZoneId bookingZone (booking.seed.zone, Asia/Kolkata), beans above; Seeding (ApplicationRunner + daily cron 00:15 IST) iff booking.seed.enabled (default true; tests set false)
 ```
 Env: DB_URL/DB_USER/DB_PASSWORD, REDIS_HOST/REDIS_PORT. Docs: docs/api/booking-search.md, docs/notes/search-and-caching.md, ADR-17, ADR-26.
@@ -138,7 +143,8 @@ Names in events-contract `CardTransactionTopics` (MAIN, RETRY_5S, RETRY_1M, DLQ)
 postgres:16 host 5433 (rewards_db, booking_db, payment_db); redis 6379; kafka (apache/kafka:3.9.0) localhost:9092 / kafka:19092; kafka-ui http://localhost:8090. Make targets: up, down, reset, logs, ps, build, test, verify, verify-env, simulate (ARGS="...", incl. --user-ids=<uuid>,...), replay-dlq, keys (scripts/gen-keys.sh -> ops/keys, gitignored). rewards-service env: DB_URL, DB_USER, DB_PASSWORD, KAFKA_BOOTSTRAP_SERVERS (default localhost:9092), REDIS_HOST/REDIS_PORT, AUTH_KEYS_DIR (default ops/keys), AUTH_DEV_GENERATE_KEYS (default false). JSON over HTTP is snake_case, nulls omitted.
 
 ## Tests (Maven's own "Tests run" line is the truth)
-Verified 2026-12-13 after S15, `mvn -B verify` green: platform-commons 69, events-contract 18, rewards-service 188, booking-service 21, payment-simulator 37, spend-simulator 14 = 347.
+Verified 2026-12-13 after S16, `mvn -B verify` green: platform-commons 69, events-contract 18, rewards-service 188, booking-service 29, payment-simulator 37, spend-simulator 14 = 355.
+S16 added: HoldServiceTest 8 (500 concurrent holds on 30 seats, Hikari 50, CyclicBarrier 50).
 S15 added: FlightSeederTest 4 (incl. EXPLAIN index check), FlightSearchIntegrationTest 8, SingleFlightTest 3, SearchCacheFailOpenTest 1, TtlJitterTest 3.
 S14 added: PaymentTransitionsTest 17, PaymentApiIntegrationTest 15, PaymentWebhookIntegrationTest 3.
 S13 added: RewardsApiIntegrationTest 12 (HTTP + Postgres + Redis), IdempotentExecutorTest 7, ReservationServiceTest +1 (expired commit), SpendEventSequenceGeneratorTest +2 (--user-ids).

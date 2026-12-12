@@ -23,6 +23,9 @@ booking:
     days: 90
     zone: Asia/Kolkata       # all seeded airports are domestic India (IST)
     cron: "0 15 0 * * *"     # daily, rolls the 90-day window forward
+  hold:
+    ttl: 10m                 # ADR-18: a hold lives 10 min...
+    hard-cap: 15m            # ...and the saga can extend it to at most 15 min while payment is in flight
   search:
     cache-ttl: 45s           # +/- jitter, see search-and-caching.md
     cache-ttl-jitter: 15s

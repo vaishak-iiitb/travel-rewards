@@ -6,6 +6,10 @@ import com.travelrewards.booking.flights.FareTemplate;
 import com.travelrewards.booking.flights.FlightSearchRepository;
 import com.travelrewards.booking.flights.FlightSearchService;
 import com.travelrewards.booking.flights.FlightSeeder;
+import com.travelrewards.booking.inventory.FareBucketRepository;
+import com.travelrewards.booking.inventory.HoldRepository;
+import com.travelrewards.booking.inventory.HoldService;
+import com.travelrewards.booking.inventory.InventoryInvariant;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
@@ -55,6 +59,18 @@ public class BookingConfig {
                                             @Value("${booking.search.cache-ttl:45s}") Duration ttl,
                                             @Value("${booking.search.cache-ttl-jitter:15s}") Duration jitter) {
         return new FlightSearchService(repo, cache, clock, bookingZone, ttl, jitter, RandomGenerator.getDefault());
+    }
+
+    // S16: inventory
+    @Bean FareBucketRepository fareBucketRepository(JdbcClient jdbc) { return new FareBucketRepository(jdbc); }
+    @Bean HoldRepository holdRepository(JdbcClient jdbc) { return new HoldRepository(jdbc); }
+    @Bean InventoryInvariant inventoryInvariant(JdbcClient jdbc) { return new InventoryInvariant(jdbc); }
+
+    @Bean
+    HoldService holdService(HoldRepository holds, FareBucketRepository buckets, Clock clock, DataSource dataSource,
+                            @Value("${booking.hold.ttl:10m}") Duration ttl,
+                            @Value("${booking.hold.hard-cap:15m}") Duration hardCap) {
+        return new HoldService(holds, buckets, clock, ttl, hardCap, dataSource);
     }
 
     /** Seeds on startup and rolls the window forward daily. Off in tests that seed explicitly. */
