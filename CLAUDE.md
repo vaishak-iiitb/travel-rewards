@@ -42,7 +42,7 @@ make keys          # RSA key pairs into ops/keys (gitignored); services read AUT
 ./scripts/demo-rewards.sh        # end-to-end API demo (service running with AUTH_KEYS_DIR=ops/keys)
 ./scripts/service-token.sh       # a 5-min booking-service token for /internal/** calls
 ```
-API reference: `docs/api/rewards.md`; OpenAPI at `/v3/api-docs` when running.
+API references: `docs/api/rewards.md`, `docs/api/payments.md`; OpenAPI at `/v3/api-docs` when running.
 Trust Maven's own "Tests run" line for test counts.
 
 ## Architecture
@@ -55,7 +55,8 @@ Maven multi-module monorepo (ADR-28), Java 21, Spring Boot 3.5.0 parent as the B
   - `rules`: the rule engine with stacking and atomic monthly caps.
   - `api`: user reads (keyset-paginated) and the internal reservation endpoints for the saga, behind `IdempotentExecutor`.
   - `txn`: the card transaction state machine. `TxnTransitions.decide` is pure. `CardTransactionEventHandler.handle` runs one DB transaction: state transition, then earn or clawback, then an outbox event.
-- `booking-service` (booking_db) and `payment-simulator` (payment_db): only skeletons (V001 migrations).
+- `payment-simulator` (payment_db): a simulated card gateway: authorize/capture/void/refund with Idempotency-Key, and runtime chaos knobs at `/admin/chaos` (see `docs/api/payments.md`).
+- `booking-service` (booking_db): only a skeleton (V001 migration) so far.
 - `spend-simulator`: a seeded, deterministic CLI that generates events and creates the Kafka topics.
 
 Data flow: spend-simulator -> Kafka `card.transactions.v1` -> rewards consumer (`messaging`) -> handler -> ledger/wallet + outbox -> outbox publisher (`jobs`) -> `rewards.events.v1`. The REST API is JWT-protected (`auth`): user tokens for `/api/**`, service tokens for `/internal/**`.

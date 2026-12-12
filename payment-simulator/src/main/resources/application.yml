@@ -9,11 +9,22 @@ spring:
     password: ${DB_PASSWORD:postgres}
   flyway:
     enabled: true
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+    default-property-inclusion: non_null
+# Simulated gateway (S14). Nothing here touches a real card network.
+payment:
+  api-key: ${PAYMENT_API_KEY:}
+  auth-ttl: 7d
+  # payment.webhook.url comes from PAYMENT_WEBHOOK_URL (relaxed binding). Unset = no deliveries.
+  # Deliberately not written here as ${PAYMENT_WEBHOOK_URL:}: an empty value would count as "set".
+  webhook:
+    poll-interval: 500ms
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
   endpoint:
     health:
       probes:
