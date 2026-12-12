@@ -1,0 +1,7 @@
+# Test-only overrides (classpath:/config/ beats classpath:/application.yml).
+auth:
+  dev-generate-keys: true      # ephemeral key pair; tests mint user tokens with UserTokenKeys.privateKeyForTestsOnly
+  keys-dir: target/no-keys-in-tests
+booking:
+  jobs:
+    enabled: false             # tests drive the sweeper directly

@@ -1,4 +1,4 @@
-# STATE.md (after S17)
+# STATE.md (after S18)
 
 Docs: docs/blueprint.md (architecture/ADRs/DDL), docs/BUILD_PLAN.md (sessions), docs/HANDOFF.md (brief), docs/HANDOFF_AUDIT.md (audit).
 
@@ -111,7 +111,7 @@ webhook/ WebhookSender (OutboxSender over RestClient, Webhook-Id header, duplica
 ```
 Env: DB_URL/DB_USER/DB_PASSWORD, PAYMENT_API_KEY, PAYMENT_WEBHOOK_URL. Depends on platform-commons now. Docs: docs/api/payments.md, docs/notes/payments-domain.md, ADR-19.
 
-## booking-service (com.travelrewards.booking) (S15)
+## booking-service (com.travelrewards.booking) (S15-S18)
 ```
 flights/ FareTemplate.DEFAULT (ECONOMY Q30 x1.0 / M40 x1.4 / Y50 x2.0, PREMIUM_ECONOMY W18 x2.5, BUSINESS J12 x5; base = Rs35/min rounded to Rs10)
          FlightSeeder(JdbcClient, DataSource, Clock, ZoneId, fares).seed(from, days) -> Result(instancesCreated, bucketsCreated)  idempotent (ON CONFLICT DO NOTHING; never resets seats)
@@ -127,12 +127,20 @@ inventory/ (S16) HoldStatus {ACTIVE, CONFIRMED, RELEASED, EXPIRED}; Hold(id, far
          InventoryInvariant.violations() -> List<Violation> (invariant 1 as a query)
 jobs/    (S17) HoldSweeper(holds, batchSize, maxBatches, MeterRegistry).sweep() -> int: batches of expireDue until a short batch or maxBatches; metrics booking.holds.swept (counter), booking.holds.sweep.duration (timer)
          BookingJobs (@EnableScheduling, iff booking.jobs.enabled, default true): sweeps every booking.hold.sweep-interval (5s), batch 100, max 20 batches; gauge booking.holds.active
+auth/    (S18) AuthProperties(keysDir ops/keys, devGenerateKeys, issuer travel-rewards, audience travel-rewards-api); UserTokenKeys.load (user-jwt-public.pem only; dev mode = ephemeral pair)
+         SecurityConfig: JwtDecoder userJwtDecoder (JwtSupport.decoder, no denylist); one chain: GET /api/flights/search + health/info + api-docs public, rest SCOPE_user; ProblemAuthHandlers (copy of rewards')
+rewards/ (S18) RewardsWalletClient.availableCoins(userToken) -> OptionalLong; HttpRewardsWalletClient (GET {booking.rewards.base-url}/api/wallet, forwards the user token, connect 500ms / read 1500ms; 401 -> UnauthorizedException; anything else -> empty + counter booking.rewards.wallet.unavailable)
+bookings/ (S18) BookingStatus {PENDING, CONFIRMED, FAILED, CANCELLED}; CreateBookingRequest(fare_bucket_id, passengers[1-9]{first_name,last_name,dob,gender M|F|X}, coins_to_use, card_token)
+         BookingService(repo, ObjectMapper, Clock): quote(req) -> Quote(fare, passengers, totalPaise, coins, cashPaise) (FARE_NOT_FOUND, FLIGHT_DEPARTED, SOLD_OUT advisory, COINS_EXCEED_FARE, CARD_TOKEN_REQUIRED/INVALID_CARD_TOKEN/PAN_NOT_ACCEPTED);
+           create(userId, key, req, quote) -> BookingView (booking + passengers(seq) + saga_instances(state "STARTED", context {user_id, fare_bucket_id, quantity, total_paise, coins, cash_paise, card_token?}); joins the caller's tx); get (owner-only, 404 BOOKING_NOT_FOUND); list (keyset)
+         BookingRepository: findFare, find(id, userId) with passengers + timeline (saga_step_log), page(user, cursor) over idx_bookings_user; BookingCursor "v1|b|createdAt|id"
+         BookingController: POST /api/bookings (202 + Location; IdempotentExecutor scope "user:"+sub; coin pre-check via RewardsWalletClient outside the tx, skipped if executor.isCompleted; 409 INSUFFICIENT_COINS), GET /api/bookings/{id}, GET /api/bookings?limit&cursor
 config/  BookingConfig: ZoneId bookingZone (booking.seed.zone, Asia/Kolkata), beans above; Seeding (ApplicationRunner + daily cron 00:15 IST) iff booking.seed.enabled (default true; tests set false)
 ```
-Env: DB_URL/DB_USER/DB_PASSWORD, REDIS_HOST/REDIS_PORT. Docs: docs/api/booking-search.md, docs/notes/search-and-caching.md, ADR-17, ADR-26.
+Env: DB_URL/DB_USER/DB_PASSWORD, REDIS_HOST/REDIS_PORT, AUTH_KEYS_DIR, REWARDS_BASE_URL. Docs: docs/api/booking-search.md, docs/api/booking.md, notes search-and-caching / inventory-concurrency / hold-expiry / api-idempotency, ADR-17, ADR-18, ADR-26. Demo: scripts/demo-booking.sh.
 
 ## DB / Flyway
-rewards: V001 (outbox, processed_messages, idempotency_keys), V002 (full rewards schema), V003 (3 seed rules: travel-5x, base-1x, welcome-bonus), V004 (refresh_tokens: family_id, token_hash UNIQUE, status ACTIVE/ROTATED/REVOKED), V005 (keyset indexes ledger_entries(account_id, id), card_transactions(user_id, authorized_at DESC, id DESC), earn_decisions(card_transaction_id); drops the two indexes they replace). payment: V001, V002 (payments: merchant_ref UNIQUE, status CHECK, decline_code iff DECLINED; voided_references tombstones). booking: V001, V002 (full blueprint 5.6 schema: flight_schedules/instances, fare_buckets, bookings, holds, passengers, tickets, saga_instances, saga_step_log, payment_attempts), V003 (14 TR schedules with fixed UUIDs).
+rewards: V001 (outbox, processed_messages, idempotency_keys), V002 (full rewards schema), V003 (3 seed rules: travel-5x, base-1x, welcome-bonus), V004 (refresh_tokens: family_id, token_hash UNIQUE, status ACTIVE/ROTATED/REVOKED), V005 (keyset indexes ledger_entries(account_id, id), card_transactions(user_id, authorized_at DESC, id DESC), earn_decisions(card_transaction_id); drops the two indexes they replace). payment: V001, V002 (payments: merchant_ref UNIQUE, status CHECK, decline_code iff DECLINED; voided_references tombstones). booking: V001, V002 (full blueprint 5.6 schema: flight_schedules/instances, fare_buckets, bookings, holds, passengers, tickets, saga_instances, saga_step_log, payment_attempts), V003 (14 TR schedules with fixed UUIDs), V004 (passengers.seq, UNIQUE (booking_id, seq), drops idx_passengers_booking).
 Seed outcomes at clock 2026-06-15: AIRLINE 20,000p -> 10 coins; DINING 50,000p -> 105; GROCERY 10,000p -> 1; GROCERY 99p -> 0.
 
 ## Outbox events produced (S9; published to Kafka by S11)
@@ -145,7 +153,8 @@ Names in events-contract `CardTransactionTopics` (MAIN, RETRY_5S, RETRY_1M, DLQ)
 postgres:16 host 5433 (rewards_db, booking_db, payment_db); redis 6379; kafka (apache/kafka:3.9.0) localhost:9092 / kafka:19092; kafka-ui http://localhost:8090. Make targets: up, down, reset, logs, ps, build, test, verify, verify-env, simulate (ARGS="...", incl. --user-ids=<uuid>,...), replay-dlq, keys (scripts/gen-keys.sh -> ops/keys, gitignored). rewards-service env: DB_URL, DB_USER, DB_PASSWORD, KAFKA_BOOTSTRAP_SERVERS (default localhost:9092), REDIS_HOST/REDIS_PORT, AUTH_KEYS_DIR (default ops/keys), AUTH_DEV_GENERATE_KEYS (default false). JSON over HTTP is snake_case, nulls omitted.
 
 ## Tests (Maven's own "Tests run" line is the truth)
-Verified 2026-12-13 after S17, `mvn -B verify` green: platform-commons 69, events-contract 18, rewards-service 188, booking-service 34, payment-simulator 37, spend-simulator 14 = 360.
+Verified 2026-12-13 after S18, `mvn -B verify` green: platform-commons 71, events-contract 18, rewards-service 188, booking-service 53, payment-simulator 37, spend-simulator 14 = 381.
+S18 added: BookingApiIntegrationTest 15 (HTTP + Postgres + Redis, real RS256 tokens, fake wallet), HttpRewardsWalletClientTest 4 (JDK HttpServer stub), IdempotentExecutorTest +1 (isCompleted), RequestHasherTest +1 (java.time regression).
 S17 added: HoldExpiryTest 5 (fake-clock expiry, extend, batch limit, 8 concurrent sweepers on 600 holds, expiry-vs-confirm race x1000).
 S16 added: HoldServiceTest 8 (500 concurrent holds on 30 seats, Hikari 50, CyclicBarrier 50).
 S15 added: FlightSeederTest 4 (incl. EXPLAIN index check), FlightSearchIntegrationTest 8, SingleFlightTest 3, SearchCacheFailOpenTest 1, TtlJitterTest 3.
@@ -158,11 +167,13 @@ S10 added: RetryRoutingTest 10, BackoffTest 5, CardTransactionProcessorTest 10, 
 - Rule windows and cap periods use processing time (Clock), not the event's occurred_at; replaying history is judged by today's rules.
 - Earn amount comes from the AUTHORIZED event's stored amount; a CLEARED with a different amount is not applied.
 - idempotency_keys rows are never cleaned up (blueprint: 24-72h TTL); add a job in S24/S25.
-- IdempotentExecutor suits local-DB actions only; booking's saga (remote calls) needs a stored-phase variant (S18/S19).
+- IdempotentExecutor suits local-DB actions only; booking's saga (remote calls) needs a stored-phase variant (S19/S20). IdempotentExecutor.isCompleted lets a controller skip a remote pre-check on replay.
+- Booking validates user tokens without rewards' denylist: a logged-out token stays usable at booking for <= 15 min (coin bookings are re-checked by rewards; cash-only are not).
+- Bookings stay PENDING until the saga lands (S19-S21); the replayed 202 body is the original (PENDING) by design.
 - Spring's JdkClientHttpRequestFactory reports a read timeout as ResourceAccessException or a bare CancellationException (fix 22dccde); S20's clients must treat both as an ambiguous timeout.
 - Hold expiry lags by up to one sweep interval (5s) past expires_at; confirm refuses at expires_at regardless, so the lag only delays seats returning to sale.
 - Flake seen once (2026-12-13): a Testcontainers Postgres connection failed during SSL setup at container start (OutboxPublisherTest.setUp); the rerun passed. Watch for recurrence.
-- booking and payment rely on Boot's auto-configured JdbcClient (rewards defines its own bean). Booking has no auth yet: S18 adds the user-JWT chain (validate with the rewards user public key).
+- booking and payment rely on Boot's auto-configured JdbcClient (rewards defines its own bean). Booking validates rewards-issued user JWTs since S18.
 - Search stampede guard is per JVM; schedules are IST-only.
 - Payment webhooks are unsigned (no HMAC); partial capture/refund not supported; void-by-reference tombstones never expire.
 - Kafka test image (cp-kafka) differs from the compose image (apache/kafka); intentional, documented in kafka-fundamentals.md.

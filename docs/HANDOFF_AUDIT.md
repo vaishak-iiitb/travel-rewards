@@ -82,6 +82,7 @@ Follows the plan's order, with the MVP cut line from HANDOFF 5.1:
 | S15 | `session-15` | Booking schema (blueprint 5.6), idempotent 90-day flight seeder, search with Redis cache-aside (TTL jitter, single-flight, fail-open), EXPLAIN index check |
 | S16 | `session-16` | Fare-bucket conditional decrement, holds (create idempotent per booking, confirm only while live, release, extend to hard cap), invariant-1 query |
 | S17 | `session-17` | Scheduled hold sweeper (SKIP LOCKED batches, metrics), expiry-vs-confirm race x1000, concurrent sweepers. Separate fix: flaky client-timeout assertion in a payment test (`22dccde`) |
+| S18 | `session-18` | POST/GET /api/bookings: 202 accepted-then-async, IdempotentExecutor per user, coin pre-check (fail-open, skipped on replay), owner-only reads with saga timeline, keyset history, user-JWT validation with the rewards public key. Separate fix: RequestHasher and java.time (`e8fa4b5`) |
 
 ## Blockers
 None.

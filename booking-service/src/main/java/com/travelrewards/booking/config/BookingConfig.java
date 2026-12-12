@@ -1,7 +1,13 @@
 package com.travelrewards.booking.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.travelrewards.booking.bookings.BookingRepository;
+import com.travelrewards.booking.bookings.BookingService;
 import com.travelrewards.booking.cache.SearchCache;
+import com.travelrewards.booking.rewards.HttpRewardsWalletClient;
+import com.travelrewards.booking.rewards.RewardsWalletClient;
+import com.travelrewards.commons.idempotency.IdempotencyService;
+import com.travelrewards.commons.idempotency.IdempotentExecutor;
 import com.travelrewards.booking.flights.FareTemplate;
 import com.travelrewards.booking.flights.FlightSearchRepository;
 import com.travelrewards.booking.flights.FlightSearchService;
@@ -71,6 +77,24 @@ public class BookingConfig {
                             @Value("${booking.hold.ttl:10m}") Duration ttl,
                             @Value("${booking.hold.hard-cap:15m}") Duration hardCap) {
         return new HoldService(holds, buckets, clock, ttl, hardCap, dataSource);
+    }
+
+    // S18: bookings
+    @Bean BookingRepository bookingRepository(JdbcClient jdbc) { return new BookingRepository(jdbc); }
+    @Bean BookingService bookingService(BookingRepository repo, ObjectMapper mapper, Clock clock) {
+        return new BookingService(repo, mapper, clock);
+    }
+    @Bean IdempotencyService idempotencyService(JdbcClient jdbc) { return new IdempotencyService(jdbc); }
+    @Bean IdempotentExecutor idempotentExecutor(IdempotencyService service, DataSource dataSource, ObjectMapper mapper) {
+        return new IdempotentExecutor(service, dataSource, mapper);
+    }
+
+    @Bean
+    RewardsWalletClient rewardsWalletClient(@Value("${booking.rewards.base-url:http://localhost:8081}") String baseUrl,
+                                            @Value("${booking.rewards.connect-timeout:500ms}") Duration connect,
+                                            @Value("${booking.rewards.read-timeout:1500ms}") Duration read,
+                                            MeterRegistry meters) {
+        return new HttpRewardsWalletClient(baseUrl, connect, read, meters);
     }
 
     /** Seeds on startup and rolls the window forward daily. Off in tests that seed explicitly. */
