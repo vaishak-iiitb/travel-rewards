@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.travelrewards.payment.testsupport.MutableClock;
 import java.net.http.HttpClient;
+import java.util.concurrent.CancellationException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -296,7 +297,9 @@ class PaymentApiIntegrationTest {
                 .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON)
                 .body(Map.of("merchant_ref", ref, "amount_paise", 10_000, "currency", "INR", "card_token", "tok_visa"))
                 .retrieve().toBodilessEntity())
-                .isInstanceOf(ResourceAccessException.class);
+                // Spring's JDK client reports its read timeout either way, depending on when the
+                // timer fires relative to the exchange: both mean "the caller gave up, no response".
+                .isInstanceOfAny(ResourceAccessException.class, CancellationException.class);
 
         chaos(null);
         Thread.sleep(1600); // let the held response finish so the effect is visibly committed
