@@ -113,7 +113,7 @@ public class ReservationService {
      */
     public void commit(UUID reservationId) {
         transactionTemplate.executeWithoutResult(status -> {
-            CoinReservation reservation = reservationRepository.find(reservationId);
+            CoinReservation reservation = lockedReservation(reservationId);
 
             if (reservation.status() == ReservationStatus.COMMITTED) {
                 return; // already committed - idempotent no-op
@@ -123,19 +123,17 @@ public class ReservationService {
                         "Reservation %s is %s, cannot commit".formatted(reservationId, reservation.status()));
             }
 
-            walletRepository.lockForUpdate(reservation.userId());
-
+            // Transition FIRST, then post. Every status change happens under the wallet
+            // lock we now hold, so this cannot fail; if it ever did, nothing is posted.
+            if (!reservationRepository.transitionStatus(reservationId, ReservationStatus.RESERVED, ReservationStatus.COMMITTED)) {
+                throw new IllegalStateException("Reservation " + reservationId + " changed state under the wallet lock");
+            }
             LedgerAccount userAccount = ledgerAccountRepository.userCoinsAccount(reservation.userId());
             LedgerAccount redeemedAccount = ledgerAccountRepository.systemAccount(REDEEMED_ACCOUNT_CODE, AccountType.CONTRA);
             ledgerService.post(new Journal("REDEEM", reservation.bookingRef(), List.of(
                     Entry.debit(userAccount.id(), reservation.amount()),
                     Entry.credit(redeemedAccount.id(), reservation.amount()))));
-
-            boolean transitioned = reservationRepository.transitionStatus(reservationId, ReservationStatus.RESERVED, ReservationStatus.COMMITTED);
-            if (transitioned) {
-                walletRepository.decrementReserved(reservation.userId(), reservation.amount());
-            }
-            // If transitioned is false here, a concurrent caller won the race and already did this - safe to stop, nothing left to do.
+            walletRepository.decrementReserved(reservation.userId(), reservation.amount());
         });
     }
 
@@ -148,28 +146,49 @@ public class ReservationService {
      */
     public void release(UUID reservationId) {
         transactionTemplate.executeWithoutResult(status -> {
-            CoinReservation reservation = reservationRepository.find(reservationId);
-
-            if (reservation.status() == ReservationStatus.RELEASED) {
-                return; // already released - idempotent no-op
+            if (!releaseLocked(reservationId, ReservationStatus.RELEASED)) {
+                CoinReservation current = reservationRepository.find(reservationId);
+                if (current.status() != ReservationStatus.RELEASED) {
+                    throw new ConflictException("RESERVATION_NOT_RELEASABLE",
+                            "Reservation %s is %s, cannot release".formatted(reservationId, current.status()));
+                }
             }
-            if (reservation.status() != ReservationStatus.RESERVED) {
-                throw new ConflictException("RESERVATION_NOT_RELEASABLE",
-                        "Reservation %s is %s, cannot release".formatted(reservationId, reservation.status()));
-            }
-
-            walletRepository.lockForUpdate(reservation.userId());
-
-            boolean transitioned = reservationRepository.transitionStatus(reservationId, ReservationStatus.RESERVED, ReservationStatus.RELEASED);
-            if (!transitioned) {
-                return; // a concurrent caller already transitioned it - safe to stop
-            }
-
-            for (CoinLotAllocation allocation : allocationRepository.forReservation(reservationId)) {
-                coinLotRepository.incrementRemaining(allocation.lotId(), allocation.amount());
-            }
-            walletRepository.moveReservedToAvailable(reservation.userId(), reservation.amount());
         });
+    }
+
+    /**
+     * TTL expiry (S11 sweeper): like {@link #release} but ends in EXPIRED.
+     * Returns false, without error, if the reservation is no longer RESERVED
+     * (committed or released meanwhile): the sweeper simply lost a harmless race.
+     */
+    public boolean expire(UUID reservationId) {
+        return Boolean.TRUE.equals(transactionTemplate.execute(status -> releaseLocked(reservationId, ReservationStatus.EXPIRED)));
+    }
+
+    /** Restores the reserved lots and coins if the reservation is still RESERVED. Must run inside a transaction. */
+    private boolean releaseLocked(UUID reservationId, ReservationStatus target) {
+        CoinReservation reservation = lockedReservation(reservationId);
+        if (reservation.status() != ReservationStatus.RESERVED
+                || !reservationRepository.transitionStatus(reservationId, ReservationStatus.RESERVED, target)) {
+            return false;
+        }
+        for (CoinLotAllocation allocation : allocationRepository.forReservation(reservationId)) {
+            coinLotRepository.incrementRemaining(allocation.lotId(), allocation.amount());
+        }
+        walletRepository.moveReservedToAvailable(reservation.userId(), reservation.amount());
+        return true;
+    }
+
+    /**
+     * Takes the owning wallet's row lock, then re-reads the reservation. All
+     * reservation status changes happen under that lock, so the status read
+     * here cannot change until this transaction ends. Deciding on a read
+     * taken before the lock is exactly the race fixed in S11.
+     */
+    private CoinReservation lockedReservation(UUID reservationId) {
+        CoinReservation unlocked = reservationRepository.find(reservationId);
+        walletRepository.lockForUpdate(unlocked.userId());
+        return reservationRepository.find(reservationId);
     }
 
     /**

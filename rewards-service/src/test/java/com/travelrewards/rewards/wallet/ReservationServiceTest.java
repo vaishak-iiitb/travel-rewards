@@ -307,4 +307,53 @@ class ReservationServiceTest {
         assertThat(finalWallet.available()).isEqualTo(0);
         assertThat(finalWallet.reserved()).isEqualTo(50);
     }
+
+    /**
+     * Regression (S11 audit): commit and release racing on the same
+     * reservation. Exactly one may win, and the ledger must agree with the
+     * wallet afterwards (invariant 3). Before the fix, commit posted the
+     * REDEEM journal before its guarded status change, so a losing commit
+     * left a REDEEM journal for coins that release had already returned.
+     */
+    @Test
+    void commitRacingReleaseNeverLeavesTheLedgerAndWalletApart() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int i = 0; i < 100; i++) {
+                UUID userId = newFundedUser(10);
+                CoinReservation reservation = reservationService.reserve(userId, 10, "race-" + UUID.randomUUID(), FAR_EXPIRY);
+                CyclicBarrier barrier = new CyclicBarrier(2);
+                Future<?> commit = pool.submit(() -> race(barrier, () -> reservationService.commit(reservation.id())));
+                Future<?> release = pool.submit(() -> race(barrier, () -> reservationService.release(reservation.id())));
+                commit.get();
+                release.get();
+
+                Wallet wallet = walletService.walletOf(userId);
+                long ledger = jdbcClient.sql("""
+                        SELECT COALESCE(SUM(CASE e.direction WHEN 'CREDIT' THEN e.amount ELSE -e.amount END), 0)
+                        FROM ledger_entries e JOIN ledger_accounts a ON a.id = e.account_id WHERE a.code = :code
+                        """).param("code", "USER:" + userId + ":COINS").query(Long.class).single();
+                ReservationStatus status = reservationService.find(reservation.id()).status();
+                assertThat(status).isIn(ReservationStatus.COMMITTED, ReservationStatus.RELEASED);
+                assertThat(wallet.reserved()).isZero();
+                assertThat(wallet.available() + wallet.reserved()).as("iteration %d (%s)", i, status).isEqualTo(ledger);
+                assertThat(wallet.available()).isEqualTo(status == ReservationStatus.COMMITTED ? 0 : 10);
+            }
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    private static void race(CyclicBarrier barrier, Runnable action) {
+        try {
+            barrier.await();
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+        try {
+            action.run();
+        } catch (com.travelrewards.commons.error.ConflictException expected) {
+            // the loser of the race may see the winner's final state
+        }
+    }
 }
