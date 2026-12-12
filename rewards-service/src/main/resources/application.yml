@@ -54,10 +54,17 @@ rewards:
     in-process-base-backoff: 200ms
     in-process-max-backoff: 2s
 management:
+  metrics:
+    tags:
+      application: ${spring.application.name}   # one label to tell the services apart in Prometheus
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true             # histogram buckets: p95/p99 computed in Prometheus, aggregatable
+        booking.saga.step.duration: true
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics,prometheus
   endpoint:
     health:
       probes:

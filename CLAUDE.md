@@ -39,6 +39,7 @@ cd rewards-service && mvn spring-boot:run      # :8081; booking-service :8082, p
 make simulate ARGS="--count=500 --duplicate-pct=0.1 --seed=42"
 make replay-dlq
 make keys          # RSA key pairs into ops/keys (gitignored); services read AUTH_KEYS_DIR
+make obs-up        # Prometheus :9090 + Grafana :3000 scraping services on the host (SPRING_PROFILES_ACTIVE=json-logs for JSON logs)
 make e2e           # builds, then runs e2e-tests (profile e2e): the 3 jars as processes + fault injection, ~3-4 min
 ./scripts/demo-rewards.sh        # end-to-end API demo (service running with AUTH_KEYS_DIR=ops/keys)
 ./scripts/service-token.sh       # a 5-min booking-service token for /internal/** calls

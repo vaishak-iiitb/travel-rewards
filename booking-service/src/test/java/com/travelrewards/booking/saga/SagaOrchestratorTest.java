@@ -164,6 +164,10 @@ class SagaOrchestratorTest {
         assertThat(saga.context()).containsEntry("hold_inventory_ref", "ref-HOLD_INVENTORY")
                 .containsEntry("capture_payment_ref", "ref-CAPTURE_PAYMENT").containsEntry("coins", 500);
         assertThat(orchestrator.advance(ids.saga)).as("terminal").isEqualTo(Outcome.NOTHING_TO_DO);
+        // S24: every step that ran is timed, tagged by step, direction and result
+        assertThat(meters.find("booking.saga.step.duration").tags("step", "ISSUE_TICKET", "direction", "FORWARD", "result", "done")
+                .timer().count()).isEqualTo(1);
+        assertThat(meters.find("booking.saga.step.duration").timers()).hasSize(6);
     }
 
     @Test

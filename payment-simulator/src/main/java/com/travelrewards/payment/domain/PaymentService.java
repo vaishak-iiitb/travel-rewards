@@ -10,6 +10,8 @@ import com.travelrewards.commons.outbox.OutboxRepository;
 import com.travelrewards.payment.domain.PaymentTransitions.Decision;
 import com.travelrewards.payment.domain.PaymentTransitions.Kind;
 import com.travelrewards.payment.domain.PaymentTransitions.Operation;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -18,6 +20,8 @@ import java.util.Map;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -46,9 +50,17 @@ public class PaymentService {
     private final Clock clock;
     private final Duration authTtl;
     private final TransactionTemplate tx;
+    private final MeterRegistry meters;
 
     public PaymentService(PaymentRepository payments, OutboxRepository outbox, ObjectMapper mapper, Clock clock,
                           Duration authTtl, DataSource dataSource) {
+        this(payments, outbox, mapper, clock, authTtl, dataSource, new SimpleMeterRegistry());
+    }
+
+    /** @param meters counts committed operations as {@code payment.operations{type}} (S24), e.g. type=payment.declined */
+    public PaymentService(PaymentRepository payments, OutboxRepository outbox, ObjectMapper mapper, Clock clock,
+                          Duration authTtl, DataSource dataSource, MeterRegistry meters) {
+        this.meters = meters;
         this.payments = payments;
         this.outbox = outbox;
         this.mapper = mapper;
@@ -178,6 +190,13 @@ public class PaymentService {
     }
 
     private void emit(String type, Payment p, Instant at) {
+        // Counted once the transaction commits: a rolled-back operation did not happen.
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                meters.counter("payment.operations", "type", type).increment();
+            }
+        });
         UUID eventId = Ids.newId(clock);
         Map<String, Object> payment = new LinkedHashMap<>();
         payment.put("payment_id", p.id());

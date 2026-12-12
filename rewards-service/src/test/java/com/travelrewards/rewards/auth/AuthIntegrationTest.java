@@ -28,6 +28,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
@@ -50,6 +54,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "rewards.consumer.listeners-enabled=false", "spring.kafka.admin.auto-create=false", "rewards.jobs.enabled=false"})
 @Testcontainers
+@AutoConfigureObservability // S24: exporters (Prometheus) are off in tests unless asked
+@ExtendWith(OutputCaptureExtension.class)
 class AuthIntegrationTest {
 
     @Container
@@ -278,6 +284,24 @@ class AuthIntegrationTest {
 
     static String email() {
         return "user-" + UUID.randomUUID() + "@example.test";
+    }
+
+    // --- S24: observability ---
+
+    @Test
+    void prometheusIsPublicAndCarriesTheServiceLabelAndTheWalletLockTimer() {
+        ResponseEntity<String> r = http.getForEntity("/actuator/prometheus", String.class);
+        assertThat(r.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(r.getBody()).contains("application=\"rewards-service\"", "rewards_wallet_lock_wait_seconds",
+                "http_server_requests_seconds_bucket");
+    }
+
+    @Test
+    void neitherTheEmailNorThePasswordIsEverLogged(CapturedOutput output) throws Exception {
+        String email = register();
+        login(email, "correct horse battery");
+        post("/api/auth/login", Map.of("email", email, "password", "wrong-password-xyz"), null);
+        assertThat(output.getAll()).doesNotContain(email, "correct horse battery", "wrong-password-xyz");
     }
 
     String register() {

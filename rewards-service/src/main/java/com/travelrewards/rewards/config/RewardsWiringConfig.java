@@ -44,7 +44,7 @@ public class RewardsWiringConfig {
         return new IdempotentExecutor(service, dataSource, mapper);
     }
 
-    @Bean WalletRepository walletRepository(JdbcClient jdbc) { return new WalletRepository(jdbc); }
+    @Bean WalletRepository walletRepository(JdbcClient jdbc, io.micrometer.core.instrument.MeterRegistry meters) { return new WalletRepository(jdbc, meters); }
     @Bean CoinLotRepository coinLotRepository(JdbcClient jdbc) { return new CoinLotRepository(jdbc); }
     @Bean CoinReservationRepository coinReservationRepository(JdbcClient jdbc) { return new CoinReservationRepository(jdbc); }
     @Bean CoinLotAllocationRepository coinLotAllocationRepository(JdbcClient jdbc) { return new CoinLotAllocationRepository(jdbc); }

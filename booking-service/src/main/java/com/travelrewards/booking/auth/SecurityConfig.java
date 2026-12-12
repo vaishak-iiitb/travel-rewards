@@ -47,7 +47,7 @@ public class SecurityConfig {
             ProblemAuthHandlers problems = new ProblemAuthHandlers(mapper);
             http.authorizeHttpRequests(a -> a
                             .requestMatchers(HttpMethod.GET, "/api/flights/search").permitAll()
-                            .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
+                            .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info", "/actuator/prometheus").permitAll()
                             .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/error").permitAll()
                             .anyRequest().hasAuthority("SCOPE_user"))
                     .oauth2ResourceServer(o -> o.jwt(j -> j.decoder(userJwtDecoder))

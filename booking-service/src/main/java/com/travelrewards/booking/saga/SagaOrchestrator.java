@@ -3,6 +3,7 @@ package com.travelrewards.booking.saga;
 import com.travelrewards.booking.saga.SagaState.Direction;
 import com.travelrewards.booking.saga.SagaTransitions.Event;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -14,6 +15,7 @@ import java.util.UUID;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -90,11 +92,22 @@ public class SagaOrchestrator {
     }
 
     public Outcome advance(UUID sagaId) {
+        MDC.put("sagaId", sagaId.toString());
+        try {
+            return advanceLogged(sagaId);
+        } finally {
+            MDC.remove("sagaId");
+            MDC.remove("bookingId");
+        }
+    }
+
+    private Outcome advanceLogged(UUID sagaId) {
         Saga saga = sagas.find(sagaId).orElse(null);
         Instant now = clock.instant();
         if (saga == null || saga.state().terminal() || saga.nextRetryAt().isAfter(now)) {
             return Outcome.NOTHING_TO_DO;
         }
+        MDC.put("bookingId", saga.bookingId().toString());
         BookingStep stepId = saga.state().step().orElseThrow();
         Direction direction = saga.state().direction();
         boolean claimed = Boolean.TRUE.equals(tx.execute(status -> {
@@ -112,9 +125,15 @@ public class SagaOrchestrator {
         SagaStep step = steps.get(stepId);
         SagaContext ctx = new SagaContext(sagaId, saga.bookingId(), saga.attempt() + 1, saga.context());
         boolean applies = step.applies(ctx);
+        long started = System.nanoTime();
         StepResult result = applies ? run(step, direction, ctx) : StepResult.done();
-        meters.counter("booking.saga.step", "step", stepId.name(), "direction", direction.name(),
-                "result", applies ? result.getClass().getSimpleName().toLowerCase() : "skipped").increment();
+        String resultTag = applies ? result.getClass().getSimpleName().toLowerCase() : "skipped";
+        meters.counter("booking.saga.step", "step", stepId.name(), "direction", direction.name(), "result", resultTag).increment();
+        if (applies) {
+            Timer.builder("booking.saga.step.duration").description("time a saga step took, including remote calls and retries")
+                    .tags("step", stepId.name(), "direction", direction.name(), "result", resultTag)
+                    .register(meters).record(Duration.ofNanos(System.nanoTime() - started));
+        }
 
         Decision d = decide(saga, stepId, direction, result, applies);
         Instant at = clock.instant();

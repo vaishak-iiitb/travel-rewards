@@ -1,5 +1,8 @@
 package com.travelrewards.rewards.wallet;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -17,9 +20,21 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 public class WalletRepository {
 
     private final JdbcClient jdbcClient;
+    private final Timer lockWait;
 
     public WalletRepository(JdbcClient jdbcClient) {
+        this(jdbcClient, new SimpleMeterRegistry());
+    }
+
+    /**
+     * @param meters records {@code rewards.wallet.lock.wait}: how long {@link #lockForUpdate} took. Under
+     *               contention that is mostly waiting for another transaction to release this user's row.
+     */
+    public WalletRepository(JdbcClient jdbcClient, MeterRegistry meters) {
         this.jdbcClient = jdbcClient;
+        this.lockWait = Timer.builder("rewards.wallet.lock.wait")
+                .description("time to acquire a wallet row lock (SELECT ... FOR UPDATE)")
+                .publishPercentileHistogram().register(meters);
     }
 
     /** Creates the wallet row with zero balances if this is the user's first coin activity. Idempotent. */
@@ -36,7 +51,7 @@ public class WalletRepository {
     /** Ensures the row exists, then locks it. Must be called inside an active transaction. */
     public Wallet lockForUpdate(UUID userId) {
         ensureWalletRow(userId);
-        return jdbcClient.sql("""
+        return lockWait.record(() -> jdbcClient.sql("""
                 SELECT user_id, available, reserved, version
                 FROM coin_wallets
                 WHERE user_id = :userId
@@ -44,7 +59,7 @@ public class WalletRepository {
                 """)
                 .param("userId", userId)
                 .query(this::mapRow)
-                .single();
+                .single());
     }
 
     /** Read-only, no lock - for assertions/reporting, not for use inside a credit/reserve/commit flow. */

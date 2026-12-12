@@ -44,6 +44,11 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
+    <dependency>
+      <!-- S24 (ADR-24): /actuator/prometheus -->
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-registry-prometheus</artifactId>
+    </dependency>
     <!-- S20: retry, circuit breaker and bulkhead around the rewards and payment clients (ADR-23) -->
     <dependency>
       <groupId>io.github.resilience4j</groupId>

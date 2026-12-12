@@ -32,6 +32,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class BookingController {
 
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(BookingController.class);
+
     private final BookingService bookings;
     private final IdempotentExecutor idempotent;
     private final RewardsWalletClient wallet;
@@ -78,6 +80,9 @@ public class BookingController {
             return ResponseEntity.accepted().body(bookings.create(userId, key, req, quote));
         });
         String id = mapper.readTree(response.getBody()).path("id").asText();
+        // Ids and amounts only: never passenger names, dates of birth or card tokens (ADR-24).
+        log.info("booking accepted id={} fare={} passengers={} coins={} replayed={}", id, req.fareBucketId(),
+                req.passengers().size(), req.coinsToUse(), response.getHeaders().getFirst("Idempotent-Replayed"));
         if (kickoffEnabled && response.getStatusCode().value() == 202) {
             // After the commit. On a replay the saga is usually already running or done: the claim makes this a no-op.
             sagas.findIdByBooking(UUID.fromString(id)).ifPresent(kickoff::start);

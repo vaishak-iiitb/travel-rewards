@@ -27,11 +27,24 @@ public record CreateBookingRequest(
         return coinsToUse == null ? 0 : coinsToUse;
     }
 
+    /** Redacted (ADR-24): a stray {@code log.info("{}", request)} must not leak names, birth dates or the card token. */
+    @Override
+    public String toString() {
+        return "CreateBookingRequest[fareBucketId=" + fareBucketId + ", passengers=" + (passengers == null ? 0 : passengers.size())
+                + ", coinsToUse=" + coinsToUse + ", cardToken=" + (cardToken == null ? "null" : "<redacted>") + "]";
+    }
+
     public record PassengerInput(
             @NotBlank @Size(max = 50) @Pattern(regexp = NAME) String firstName,
             @NotBlank @Size(max = 50) @Pattern(regexp = NAME) String lastName,
             @NotNull @Past LocalDate dob,
-            @NotNull @Pattern(regexp = "M|F|X") String gender) {}
+            @NotNull @Pattern(regexp = "M|F|X") String gender) {
+
+        @Override
+        public String toString() {
+            return "PassengerInput[<redacted>]";
+        }
+    }
 
     /** Letters (any script), spaces, apostrophes, hyphens and dots. */
     static final String NAME = "[\\p{L}][\\p{L} .'-]*";

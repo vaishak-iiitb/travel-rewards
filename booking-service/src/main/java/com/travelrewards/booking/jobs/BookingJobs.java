@@ -1,14 +1,11 @@
 package com.travelrewards.booking.jobs;
 
 import com.travelrewards.booking.inventory.HoldService;
-import com.travelrewards.booking.saga.SagaRepository;
 import com.travelrewards.booking.saga.SagaRunner;
 import com.travelrewards.commons.outbox.OutboxPublisher;
 import com.travelrewards.events.booking.BookingEventTypes;
-import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
-import java.time.Duration;
 import javax.sql.DataSource;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.slf4j.Logger;
@@ -43,23 +40,16 @@ public class BookingJobs {
     private final int sagaMaxSteps;
 
     public BookingJobs(HoldService holds, MeterRegistry meters, JdbcClient jdbc, DataSource dataSource, Clock clock,
-                       SagaRunner sagaRunner, SagaRepository sagas, KafkaTemplate<String, String> kafka,
+                       SagaRunner sagaRunner, KafkaTemplate<String, String> kafka,
                        @Value("${booking.hold.sweep-batch:100}") int batch,
                        @Value("${booking.hold.sweep-max-batches:20}") int maxBatches,
                        @Value("${booking.saga.run-batch:50}") int sagaBatch,
-                       @Value("${booking.saga.max-steps-per-run:20}") int sagaMaxSteps,
-                       @Value("${booking.saga.stuck-after:15m}") Duration stuckAfter) {
+                       @Value("${booking.saga.max-steps-per-run:20}") int sagaMaxSteps) {
         this.sweeper = new HoldSweeper(holds, batch, maxBatches, meters);
         this.sagaRunner = sagaRunner;
         this.sagaBatch = sagaBatch;
         this.sagaMaxSteps = sagaMaxSteps;
         this.publisher = new OutboxPublisher(jdbc, dataSource, new KafkaOutboxSender(kafka), clock, 100);
-        Gauge.builder("booking.holds.active", () -> jdbc.sql("SELECT COUNT(*) FROM holds WHERE status = 'ACTIVE'")
-                        .query(Long.class).single())
-                .description("ACTIVE holds right now").register(meters);
-        Gauge.builder("booking.saga.stuck", () -> sagas.countStuck(clock.instant().minus(stuckAfter)))
-                .description("unfinished sagas whose booking is older than booking.saga.stuck-after; alert when > 0")
-                .register(meters);
     }
 
     /** 3 partitions, keyed by booking id: one booking's events stay in order. */

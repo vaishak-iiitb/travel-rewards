@@ -88,6 +88,7 @@ Follows the plan's order, with the MVP cut line from HANDOFF 5.1:
 | S21 | `session-21` | Real saga steps S1-S5: hold, reserve coins (TTL), authorize (extends hold first), pivot = confirm hold + PNR under savepoint + tickets in one tx; compensations release/void by reference. Tests on Postgres incl. 20-way PNR collision race |
 | S22 | `session-22` | Commit-coins and capture steps (retry forever after the pivot), outcome events through the outbox in the terminal record tx, saga kick-off + 1s recovery runner + outbox publisher wired, booking.saga.stuck gauge; crash-before/after-every-step recovery tests |
 | S23 | `session-23` | e2e-tests module (profile e2e, `make e2e`): real jars as processes on Testcontainers infra; kill -9 / SIGSTOP / payment chaos / Kafka pause / contention scenarios; cross-DB checker of all 6 invariants with its own break-it suite; docs failure-modes, testing-strategy, demo-script, e2e-report |
+| S24 | `session-24` | Prometheus endpoint + histograms in all services, booking/rewards/payment business metrics (saga step timer, stuck/in-flight/outbox gauges, wallet lock wait, payment operations after commit), JSON logs with correlation/user/saga/booking MDC, PII-not-logged tests + redacted request records, Prometheus alerts + 2 provisioned Grafana dashboards (validated live). Deviation: Boot structured logging (ADR-24 file) |
 
 ## Blockers
 None.

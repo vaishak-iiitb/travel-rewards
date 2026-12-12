@@ -41,8 +41,9 @@ public class PaymentConfig {
 
     @Bean
     PaymentService paymentService(PaymentRepository repo, OutboxRepository outbox, ObjectMapper mapper, Clock clock,
-                                  PaymentProperties props, DataSource dataSource) {
-        return new PaymentService(repo, outbox, mapper, clock, props.authTtl(), dataSource);
+                                  PaymentProperties props, DataSource dataSource,
+                                  io.micrometer.core.instrument.MeterRegistry meters) {
+        return new PaymentService(repo, outbox, mapper, clock, props.authTtl(), dataSource, meters);
     }
 
     @Bean

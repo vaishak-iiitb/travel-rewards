@@ -1,0 +1,36 @@
+# S24: the alerts an on-call would page or ticket on. Thresholds are starting points, not tuned (no load data yet: S26).
+groups:
+  - name: travel-rewards
+    rules:
+      - alert: SagaStuck
+        expr: max(booking_saga_stuck) > 0
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "Bookings stuck for 15+ min (expired reservation/authorization or a long outage)"
+          runbook: "docs/notes/saga-recovery.md#what-retrying-cannot-fix"
+      - alert: ReconciliationMismatch
+        expr: max(rewards_reconciliation_mismatches) > 0
+        labels: {severity: page}
+        annotations:
+          summary: "Wallet, lots and ledger disagree for some users: invariant 3 broken"
+      - alert: OutboxLagHigh
+        expr: max(booking_outbox_lag_seconds) > 60 or max(rewards_outbox_lag_seconds) > 60
+        for: 5m
+        labels: {severity: ticket}
+        annotations:
+          summary: "Events are not reaching Kafka (broker down or publisher failing)"
+      - alert: HighErrorRate
+        expr: |
+          sum by (application) (rate(http_server_requests_seconds_count{status=~"5..", uri!~"/actuator.*"}[5m]))
+            / sum by (application) (rate(http_server_requests_seconds_count{uri!~"/actuator.*"}[5m])) > 0.05
+        for: 5m
+        labels: {severity: page}
+        annotations:
+          summary: "More than 5% of {{ $labels.application }} requests fail with 5xx"
+      - alert: ConsumerLagHigh
+        expr: max(kafka_consumer_fetch_manager_records_lag_max{application="rewards-service"}) > 1000
+        for: 10m
+        labels: {severity: ticket}
+        annotations:
+          summary: "rewards-service is falling behind card.transactions.v1"

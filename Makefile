@@ -1,4 +1,4 @@
-.PHONY: up down reset logs ps build test verify verify-env simulate replay-dlq keys e2e
+.PHONY: up down reset logs ps build test verify verify-env simulate replay-dlq keys e2e obs-up obs-down
 	
 up: ## start Postgres, Redis, Kafka, Kafka UI
 	docker compose up -d --wait
@@ -41,3 +41,10 @@ e2e: build ## end-to-end failure-injection suite: the three service jars as proc
 	rm -f e2e-tests/target/e2e-report.md
 	mvn -B -Pe2e -pl e2e-tests test
 	@echo "report: e2e-tests/target/e2e-report.md   service logs: e2e-tests/target/e2e/logs/"
+
+obs-up: ## Prometheus :9090 + Grafana :3000 (dashboards in folder "Travel Rewards"), scraping services on the host
+	docker compose --profile obs up -d prometheus grafana
+	echo "Prometheus http://localhost:9090 | Grafana http://localhost:3000"
+
+obs-down:
+	docker compose --profile obs stop prometheus grafana

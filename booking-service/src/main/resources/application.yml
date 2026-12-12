@@ -66,13 +66,20 @@ booking:
     cache-ttl: 45s           # +/- jitter, see search-and-caching.md
     cache-ttl-jitter: 15s
 management:
+  metrics:
+    tags:
+      application: ${spring.application.name}   # one label to tell the services apart in Prometheus
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true             # histogram buckets: p95/p99 computed in Prometheus, aggregatable
+        booking.saga.step.duration: true
   health:
     redis:
       enabled: false         # the cache fails open; Redis down must not make the service unhealthy
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,prometheus
   endpoint:
     health:
       probes:

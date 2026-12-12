@@ -1,0 +1,18 @@
+# S24: scrapes the three services running on the host (make obs-up; services via java -jar or mvn spring-boot:run).
+global:
+  scrape_interval: 5s          # short for local demos; 15-30s is typical in production
+  evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: travel-rewards
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["host.docker.internal:8081"]
+        labels: {service: rewards-service}
+      - targets: ["host.docker.internal:8082"]
+        labels: {service: booking-service}
+      - targets: ["host.docker.internal:8083"]
+        labels: {service: payment-simulator}

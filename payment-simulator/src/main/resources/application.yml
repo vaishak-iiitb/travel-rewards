@@ -21,10 +21,17 @@ payment:
   webhook:
     poll-interval: 500ms
 management:
+  metrics:
+    tags:
+      application: ${spring.application.name}   # one label to tell the services apart in Prometheus
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true             # histogram buckets: p95/p99 computed in Prometheus, aggregatable
+        booking.saga.step.duration: true
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,prometheus
   endpoint:
     health:
       probes:

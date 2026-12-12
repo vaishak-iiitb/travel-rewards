@@ -68,6 +68,7 @@ class PaymentApiIntegrationTest {
 
     @Autowired TestRestTemplate http;
     @Autowired JdbcClient jdbc;
+    @Autowired io.micrometer.core.instrument.MeterRegistry meters;
     @LocalServerPort int port;
     final ObjectMapper json = new ObjectMapper();
 
@@ -83,6 +84,26 @@ class PaymentApiIntegrationTest {
     }
 
     // ------------------------------------------------------------------ lifecycle
+
+    @Test
+    void committedOperationsAreCountedOnceAndAReplayIsNotCounted() throws Exception {
+        double authorized = count("payment.authorized");
+        double declined = count("payment.declined");
+        String key = key();
+        String ref = ref();
+        authorize(ref, 50_000, "tok_visa", key);
+        authorize(ref(), 50_000, "tok_decline_do_not_honor", key());
+        assertThat(count("payment.authorized")).isEqualTo(authorized + 1);
+        assertThat(count("payment.declined")).isEqualTo(declined + 1);
+        // the same request again is replayed from the idempotency store: no new operation, no new count
+        assertThat(authorize(ref, 50_000, "tok_visa", key).getHeaders().getFirst("Idempotent-Replayed")).isEqualTo("true");
+        assertThat(count("payment.authorized")).isEqualTo(authorized + 1);
+    }
+
+    double count(String type) {
+        var c = meters.find("payment.operations").tag("type", type).counter();
+        return c == null ? 0 : c.count();
+    }
 
     @Test
     void authorizeCaptureRefund() throws Exception {

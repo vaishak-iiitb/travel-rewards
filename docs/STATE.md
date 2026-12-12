@@ -1,4 +1,4 @@
-# STATE.md (after S23)
+# STATE.md (after S24)
 
 Docs: docs/blueprint.md (architecture/ADRs/DDL), docs/BUILD_PLAN.md (sessions), docs/HANDOFF.md (brief), docs/HANDOFF_AUDIT.md (audit).
 
@@ -169,6 +169,10 @@ config/  BookingConfig: ZoneId bookingZone (booking.seed.zone, Asia/Kolkata), be
 ```
 Env: DB_URL/DB_USER/DB_PASSWORD, REDIS_HOST/REDIS_PORT, AUTH_KEYS_DIR (user public + service key pair), REWARDS_BASE_URL, PAYMENT_BASE_URL, PAYMENT_API_KEY. Docs: docs/api/booking-search.md, docs/api/booking.md, notes search-and-caching / inventory-concurrency / hold-expiry / api-idempotency, ADR-17, ADR-18, ADR-26. Demo: scripts/demo-booking.sh.
 
+## Observability (S24, ADR-24)
+All 3 services: micrometer-registry-prometheus, `/actuator/prometheus` (public), tag application=<name>, percentiles-histogram for http.server.requests and booking.saga.step.duration; profile `json-logs` = Boot structured logging (logstash). commons `UserIdMdcFilter` (@Order -99, MDC userId = token sub). Booking: `jobs/BookingMetrics` (gauges booking.holds.active, booking.saga.stuck, booking.saga.in_flight, booking.outbox.unpublished, booking.outbox.lag.seconds; registered on every instance), SagaOrchestrator MDC sagaId/bookingId + Timer booking.saga.step.duration{step,direction,result}, "booking accepted" INFO line (ids only), CreateBookingRequest/PassengerInput toString redacted. Rewards: WalletRepository(jdbc, meters) Timer rewards.wallet.lock.wait. Payment: PaymentService(..., meters) counter payment.operations{type} after commit.
+ops/: prometheus/prometheus.yml (5s scrape of host :8081-8083), prometheus/alerts.yml (SagaStuck, ReconciliationMismatch, OutboxLagHigh, HighErrorRate, ConsumerLagHigh), grafana provisioning + dashboards services-red.json, business-saga.json (generated; every query validated against live Prometheus 2026-12-13). `make obs-up` / `obs-down` (compose profile obs). Tracing: documented only.
+
 ## e2e-tests (S23; Maven profile `e2e`, not in the default build)
 `make e2e` = make build + `mvn -B -Pe2e -pl e2e-tests test`. No dependency on project modules (HTTP + JDBC only).
 support/: Stack (Testcontainers Postgres w/ ops/postgres/init.sql, cp-kafka 7.6.1, redis:7; the 3 jars as processes on free ports; fresh keys under target/e2e/keys; booking saga timings shortened via args), ServiceProcess (start/kill=SIGKILL/freeze=SIGSTOP/thaw/restart, logs target/e2e/logs), Api (register/login, earn via spend-simulator jar, wallet, freshBucket(seats), book, awaitOutcome, awaitStepStarted (step log), chaos/chaosOff), Invariants.assertAll (quiesce, 6 invariants across 3 DBs, appends target/e2e-report.md), Db, Wait, Keys.
@@ -189,8 +193,8 @@ Names in events-contract `CardTransactionTopics` (MAIN, RETRY_5S, RETRY_1M, DLQ)
 postgres:16 host 5433 (rewards_db, booking_db, payment_db); redis 6379; kafka (apache/kafka:3.9.0) localhost:9092 / kafka:19092; kafka-ui http://localhost:8090. Make targets: up, down, reset, logs, ps, build, test, verify, verify-env, simulate (ARGS="...", incl. --user-ids=<uuid>,...), replay-dlq, keys (scripts/gen-keys.sh -> ops/keys, gitignored). rewards-service env: DB_URL, DB_USER, DB_PASSWORD, KAFKA_BOOTSTRAP_SERVERS (default localhost:9092), REDIS_HOST/REDIS_PORT, AUTH_KEYS_DIR (default ops/keys), AUTH_DEV_GENERATE_KEYS (default false). JSON over HTTP is snake_case, nulls omitted.
 
 ## Tests (Maven's own "Tests run" line is the truth)
-Verified 2026-12-13 after S22, `mvn -B verify` green: platform-commons 71, events-contract 18, rewards-service 194, booking-service 130, payment-simulator 37, spend-simulator 14 = 464.
-S21 added SagaStepsTest 10; S22 added SagaRecoveryTest 7; S23: e2e-tests 19 (separate, `make e2e`, not counted above) (crash before/after every forward step and compensation, post-pivot retries, expired reservation -> stuck, 20 concurrent runners). Fakes: saga/steps/FakeRewards, FakePayments.
+Verified 2026-12-13 after S24, `mvn -B verify` green: platform-commons 71, events-contract 18, rewards-service 196, booking-service 133, payment-simulator 38, spend-simulator 14 = 470.
+S21 added SagaStepsTest 10; S22 added SagaRecoveryTest 7; S23: e2e-tests 19 (separate, `make e2e`, not counted above); S24: ObservabilityIntegrationTest 3, AuthIntegrationTest +2, PaymentApiIntegrationTest +1 (crash before/after every forward step and compensation, post-pivot retries, expired reservation -> stuck, 20 concurrent runners). Fakes: saga/steps/FakeRewards, FakePayments.
 S19 added: SagaTransitionsTest 32 (29-row table), SagaBackoffTest 2, SagaOrchestratorTest 16 (fake steps, Postgres, Hikari 8 / barrier 8).
 S18 added: BookingApiIntegrationTest 15 (HTTP + Postgres + Redis, real RS256 tokens, fake wallet), HttpRewardsWalletClientTest 4 (JDK HttpServer stub), IdempotentExecutorTest +1 (isCompleted), RequestHasherTest +1 (java.time regression).
 S17 added: HoldExpiryTest 5 (fake-clock expiry, extend, batch limit, 8 concurrent sweepers on 600 holds, expiry-vs-confirm race x1000).

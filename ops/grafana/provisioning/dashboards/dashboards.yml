@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: travel-rewards
+    folder: Travel Rewards
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards
