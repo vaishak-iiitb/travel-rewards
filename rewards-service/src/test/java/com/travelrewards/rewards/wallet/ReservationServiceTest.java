@@ -356,4 +356,22 @@ class ReservationServiceTest {
             // the loser of the race may see the winner's final state
         }
     }
+
+    /** Regression (S13 fix): a RESERVED reservation past its TTL could be committed if the sweeper had not run yet. */
+    @Test
+    void commitAfterTheTtlIsRefusedEvenBeforeTheSweeperRuns() {
+        UUID userId = newFundedUser(100);
+        CoinReservation reservation = reservationService.reserve(userId, 40, "booking-" + UUID.randomUUID(), CLOCK.instant());
+
+        assertThatThrownBy(() -> reservationService.commit(reservation.id()))
+                .isInstanceOf(ConflictException.class)
+                .hasMessageContaining("expired");
+        assertThat(reservationService.find(reservation.id()).status()).isEqualTo(ReservationStatus.RESERVED);
+        assertThat(walletService.walletOf(userId).reserved()).isEqualTo(40);
+
+        assertThat(reservationService.expire(reservation.id())).isTrue();
+        Wallet wallet = walletService.walletOf(userId);
+        assertThat(wallet.available()).isEqualTo(100);
+        assertThat(wallet.reserved()).isZero();
+    }
 }

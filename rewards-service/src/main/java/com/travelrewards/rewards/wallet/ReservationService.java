@@ -109,7 +109,8 @@ public class ReservationService {
      * Confirms a reservation: posts the REDEEM ledger journal and moves the
      * coins out of "reserved" permanently. Idempotent - committing an
      * already-committed reservation is a no-op. Throws if the reservation is
-     * not in a committable state (released/expired).
+     * not in a committable state (released/expired), or is still RESERVED but
+     * past its expires_at (RESERVATION_EXPIRED).
      */
     public void commit(UUID reservationId) {
         transactionTemplate.executeWithoutResult(status -> {
@@ -121,6 +122,12 @@ public class ReservationService {
             if (reservation.status() != ReservationStatus.RESERVED) {
                 throw new ConflictException("RESERVATION_NOT_COMMITTABLE",
                         "Reservation %s is %s, cannot commit".formatted(reservationId, reservation.status()));
+            }
+            // Past its TTL the hold is dead even if the sweeper has not run yet: otherwise the
+            // outcome of a late commit would depend on sweeper timing. The sweeper will expire it.
+            if (!clock.instant().isBefore(reservation.expiresAt())) {
+                throw new ConflictException("RESERVATION_EXPIRED",
+                        "Reservation %s expired at %s, cannot commit".formatted(reservationId, reservation.expiresAt()));
             }
 
             // Transition FIRST, then post. Every status change happens under the wallet

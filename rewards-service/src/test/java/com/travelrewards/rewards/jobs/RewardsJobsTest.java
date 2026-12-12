@@ -219,7 +219,9 @@ class RewardsJobsTest {
                 UUID user = user();
                 wallets.credit(user, 10, START.plus(Duration.ofDays(365)), "EARN", "e-" + UUID.randomUUID());
                 CoinReservation r = reservations.reserve(user, 10, "bk-" + UUID.randomUUID(), START.plus(Duration.ofMinutes(15)));
-                CLOCK.advance(Duration.ofMinutes(16));
+                // Just before the TTL: commit is still allowed (past it, commit is refused outright),
+                // so this really races a legal commit against expire().
+                CLOCK.advance(Duration.ofMinutes(14));
 
                 CyclicBarrier barrier = new CyclicBarrier(2);
                 Future<?> commit = pool.submit(() -> {
