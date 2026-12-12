@@ -82,6 +82,11 @@ public class ReservationService {
         }
 
         return transactionTemplate.execute(status -> {
+            reservationRepository.lockBookingRef(bookingRef);
+            if (reservationRepository.isReleasedRef(bookingRef)) {
+                throw new ConflictException("BOOKING_REF_RELEASED",
+                        "booking_ref " + bookingRef + " was released before any reservation existed; it cannot be reserved now");
+            }
             Optional<UUID> existing = reservationRepository.tryInsert(Ids.newId(clock), userId, bookingRef, amount, expiresAt);
             if (existing.isEmpty()) {
                 // Already reserved under this bookingRef - idempotent no-op, return the existing reservation as-is.
@@ -155,11 +160,52 @@ public class ReservationService {
         transactionTemplate.executeWithoutResult(status -> {
             if (!releaseLocked(reservationId, ReservationStatus.RELEASED)) {
                 CoinReservation current = reservationRepository.find(reservationId);
-                if (current.status() != ReservationStatus.RELEASED) {
+                // EXPIRED counts as released: the sweeper already gave the coins back.
+                if (current.status() != ReservationStatus.RELEASED && current.status() != ReservationStatus.EXPIRED) {
                     throw new ConflictException("RESERVATION_NOT_RELEASABLE",
                             "Reservation %s is %s, cannot release".formatted(reservationId, current.status()));
                 }
             }
+        });
+    }
+
+    public enum ReleaseByRefOutcome {
+        /** A RESERVED reservation was released now; its coins are back. */
+        RELEASED,
+        /** It was already RELEASED or EXPIRED: nothing to do. */
+        ALREADY_RELEASED,
+        /** No reservation exists: a tombstone now refuses any later reserve for this booking_ref. */
+        NOTHING_TO_RELEASE
+    }
+
+    public record ReleaseByRefResult(ReleaseByRefOutcome outcome, Optional<CoinReservation> reservation) {}
+
+    /**
+     * Saga compensation when the caller may not know the reservation id (its reserve call timed
+     * out). Safe to call whether or not the reserve ever happened, and as often as needed. Refuses
+     * (RESERVATION_NOT_RELEASABLE) only a COMMITTED reservation: spent coins need a refund, not a release.
+     */
+    public ReleaseByRefResult releaseByBookingRef(String bookingRef) {
+        return transactionTemplate.execute(status -> {
+            reservationRepository.lockBookingRef(bookingRef);
+            Optional<CoinReservation> found = reservationRepository.findOptionalByBookingRef(bookingRef);
+            if (found.isEmpty()) {
+                reservationRepository.tombstone(bookingRef, clock.instant());
+                return new ReleaseByRefResult(ReleaseByRefOutcome.NOTHING_TO_RELEASE, Optional.empty());
+            }
+            UUID id = found.get().id();
+            ReleaseByRefOutcome outcome;
+            if (releaseLocked(id, ReservationStatus.RELEASED)) {
+                outcome = ReleaseByRefOutcome.RELEASED;
+            } else {
+                CoinReservation current = reservationRepository.find(id);
+                if (current.status() == ReservationStatus.COMMITTED) {
+                    throw new ConflictException("RESERVATION_NOT_RELEASABLE",
+                            "Reservation for booking_ref %s is COMMITTED, cannot release".formatted(bookingRef));
+                }
+                outcome = ReleaseByRefOutcome.ALREADY_RELEASED;
+            }
+            return new ReleaseByRefResult(outcome, Optional.of(reservationRepository.find(id)));
         });
     }
 

@@ -69,9 +69,10 @@ These routes take service tokens only, with scope `rewards:reserve`. A user toke
 
 | Method and path | Body | Success | Errors |
 |---|---|---|---|
-| `POST /internal/reservations` | `{user_id, amount, booking_ref, ttl_seconds?}`. `amount` is 1..100,000,000. `booking_ref` matches `[A-Za-z0-9._:-]{1,100}`. `ttl_seconds` is 30..3600 (default 900). | 201 `{reservation_id, user_id, booking_ref, amount, status:"RESERVED", expires_at}` | 404 `NOT_FOUND` (unknown user); 409 `INSUFFICIENT_BALANCE`; 409 `BOOKING_REF_CONFLICT` (the ref was already used with a different user or amount); 422 `VALIDATION_FAILED` |
+| `POST /internal/reservations` | `{user_id, amount, booking_ref, ttl_seconds?}`. `amount` is 1..100,000,000. `booking_ref` matches `[A-Za-z0-9._:-]{1,100}`. `ttl_seconds` is 30..3600 (default 900). | 201 `{reservation_id, user_id, booking_ref, amount, status:"RESERVED", expires_at}` | 404 `NOT_FOUND` (unknown user); 409 `INSUFFICIENT_BALANCE`; 409 `BOOKING_REF_CONFLICT` (the ref was already used with a different user or amount); 409 `BOOKING_REF_RELEASED` (the ref was released before any reservation existed, S20); 422 `VALIDATION_FAILED` |
 | `POST /internal/reservations/{id}/commit` | none | 200 with the reservation, `status:"COMMITTED"`. Committing an already-committed reservation returns it unchanged. | 404; 409 `RESERVATION_NOT_COMMITTABLE` (released or expired); 409 `RESERVATION_EXPIRED` (past `expires_at`, sweeper not yet run) |
-| `POST /internal/reservations/{id}/release` | none | 200 with the reservation, `status:"RELEASED"`. Releasing an already-released reservation returns it unchanged. | 404; 409 `RESERVATION_NOT_RELEASABLE` (already committed) |
+| `POST /internal/reservations/{id}/release` | none | 200 with the reservation, `status:"RELEASED"`. Releasing an already-released **or expired** reservation returns it unchanged (since S20: an expired reservation's coins are already back). | 404; 409 `RESERVATION_NOT_RELEASABLE` (already committed) |
+| `POST /internal/reservations/release-by-booking-ref` (S20) | `{booking_ref}` | 200 `{booking_ref, outcome, reservation?}`. `outcome` is `RELEASED` (released now), `ALREADY_RELEASED` (already released or expired) or `NOTHING_TO_RELEASE`. In the last case no reservation exists, and a tombstone now refuses a later reserve for that ref with 409 `BOOKING_REF_RELEASED`. This is saga compensation for a reserve call whose outcome was never learned. Reserve and this call take the same per-ref advisory lock, so a late reserve either lands first and is released, or is refused. | 409 `RESERVATION_NOT_RELEASABLE` (committed) |
 | `GET /internal/reservations/{id}` | | 200 with the reservation | 404 |
 
 ### Idempotency-Key (ADR-20)
@@ -94,6 +95,6 @@ These routes take service tokens only, with scope `rewards:reserve`. A user toke
 | 401 | `UNAUTHENTICATED` (from the filters), `INVALID_CREDENTIALS`, `INVALID_REFRESH_TOKEN` | There is no valid identity. The response carries a `WWW-Authenticate: Bearer …` header. |
 | 403 | `FORBIDDEN` | The token is valid but lacks the scope |
 | 404 | `NOT_FOUND` | The resource is missing or not yours |
-| 409 | `EMAIL_TAKEN`, `INSUFFICIENT_BALANCE`, `BOOKING_REF_CONFLICT`, `RESERVATION_NOT_COMMITTABLE`, `RESERVATION_NOT_RELEASABLE`, `RESERVATION_EXPIRED`, `IDEMPOTENCY_KEY_IN_PROGRESS` | The request conflicts with the current state |
+| 409 | `EMAIL_TAKEN`, `INSUFFICIENT_BALANCE`, `BOOKING_REF_CONFLICT`, `BOOKING_REF_RELEASED`, `RESERVATION_NOT_COMMITTABLE`, `RESERVATION_NOT_RELEASABLE`, `RESERVATION_EXPIRED`, `IDEMPOTENCY_KEY_IN_PROGRESS` | The request conflicts with the current state |
 | 422 | `VALIDATION_FAILED` (with `fields`), `IDEMPOTENCY_KEY_REUSED` | The request is well formed but invalid |
 | 500 | `INTERNAL_ERROR` | A bug. It is logged, and the detail is generic. |

@@ -275,6 +275,30 @@ class RewardsApiIntegrationTest {
     // ------------------------------------------------------------------ internal reservations
 
     @Test
+    void releaseByBookingRefCompensatesWithoutTheReservationId() throws Exception {
+        User u = newUser();
+        wallets.credit(u.id, 100, START.plus(Duration.ofDays(300)), "EARN", "seed-" + UUID.randomUUID());
+        String svc = serviceToken(List.of("rewards:reserve"));
+        String reserved = ref();
+        post("/internal/reservations", reserveBody(u.id, 30, reserved), svc, key());
+
+        ResponseEntity<String> released = post("/internal/reservations/release-by-booking-ref",
+                Map.of("booking_ref", reserved), svc, key());
+        assertThat(released.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(body(released).get("outcome").asText()).isEqualTo("RELEASED");
+        assertThat(body(released).at("/reservation/status").asText()).isEqualTo("RELEASED");
+        assertThat(body(get("/api/wallet", u.token)).get("available").asLong()).isEqualTo(100);
+
+        String neverReserved = ref();
+        ResponseEntity<String> nothing = post("/internal/reservations/release-by-booking-ref",
+                Map.of("booking_ref", neverReserved), svc, key());
+        assertThat(body(nothing).get("outcome").asText()).isEqualTo("NOTHING_TO_RELEASE");
+        assertThat(body(nothing).has("reservation")).as("null omitted").isFalse();
+        assertProblem(post("/internal/reservations", reserveBody(u.id, 30, neverReserved), svc, key()),
+                HttpStatus.CONFLICT, "BOOKING_REF_RELEASED");
+    }
+
+    @Test
     void aRetriedReserveReplaysTheFirstAnswerAndReservesOnce() throws Exception {
         User u = newUser();
         wallets.credit(u.id, 100, START.plus(Duration.ofDays(300)), "EARN", "seed-" + UUID.randomUUID());

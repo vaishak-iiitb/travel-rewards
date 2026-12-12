@@ -112,7 +112,7 @@ public class InternalReservationController {
 
     @PostMapping("/{id}/release")
     @Operation(summary = "Release a reservation (coins go back)", description = "Idempotent: releasing a RELEASED "
-            + "reservation returns it unchanged. 409 RESERVATION_NOT_RELEASABLE once committed.")
+            + "or EXPIRED reservation returns it unchanged. 409 RESERVATION_NOT_RELEASABLE once committed.")
     public ResponseEntity<String> release(
             @Parameter(required = true) @RequestHeader(name = IdempotentExecutor.HEADER, required = false) String key,
             @PathVariable UUID id, @AuthenticationPrincipal Jwt caller) {
@@ -120,6 +120,25 @@ public class InternalReservationController {
             existing(id);
             reservations.release(id);
             return ResponseEntity.ok(ReservationView.of(reservations.find(id)));
+        });
+    }
+
+    public record ReleaseByRefRequest(@NotBlank @Size(max = 100) @Pattern(regexp = "[A-Za-z0-9._:-]+") String bookingRef) {}
+
+    public record ReleaseByRefView(String bookingRef, String outcome, ReservationView reservation) {}
+
+    @PostMapping("/release-by-booking-ref")
+    @Operation(summary = "Release whatever is reserved for a booking_ref (saga compensation)", description = "For a caller "
+            + "that never learned the reservation id. outcome: RELEASED, ALREADY_RELEASED (released or expired), or "
+            + "NOTHING_TO_RELEASE (a tombstone then refuses a later reserve with 409 BOOKING_REF_RELEASED). "
+            + "409 RESERVATION_NOT_RELEASABLE if it was committed.")
+    public ResponseEntity<String> releaseByBookingRef(
+            @Parameter(required = true) @RequestHeader(name = IdempotentExecutor.HEADER, required = false) String key,
+            @Valid @RequestBody ReleaseByRefRequest request, @AuthenticationPrincipal Jwt caller) {
+        return idempotent.execute(scope(caller), key, Map.of("op", "release-by-ref", "body", request), () -> {
+            ReservationService.ReleaseByRefResult r = reservations.releaseByBookingRef(request.bookingRef());
+            return ResponseEntity.ok(new ReleaseByRefView(request.bookingRef(), r.outcome().name(),
+                    r.reservation().map(ReservationView::of).orElse(null)));
         });
     }
 

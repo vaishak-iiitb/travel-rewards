@@ -20,6 +20,7 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
@@ -373,5 +374,114 @@ class ReservationServiceTest {
         Wallet wallet = walletService.walletOf(userId);
         assertThat(wallet.available()).isEqualTo(100);
         assertThat(wallet.reserved()).isZero();
+    }
+
+    // --- S20: release by booking_ref (saga compensation without the reservation id) ---
+
+    @Test
+    void releaseByBookingRefReleasesAReservedOneAndIsIdempotent() {
+        UUID userId = newFundedUser(500);
+        String ref = "booking-rbr-" + UUID.randomUUID();
+        reservationService.reserve(userId, 200, ref, FAR_EXPIRY);
+
+        var first = reservationService.releaseByBookingRef(ref);
+        var second = reservationService.releaseByBookingRef(ref);
+
+        assertThat(first.outcome()).isEqualTo(ReservationService.ReleaseByRefOutcome.RELEASED);
+        assertThat(first.reservation()).get().extracting(CoinReservation::status).isEqualTo(ReservationStatus.RELEASED);
+        assertThat(second.outcome()).isEqualTo(ReservationService.ReleaseByRefOutcome.ALREADY_RELEASED);
+        assertThat(walletService.walletOf(userId).available()).isEqualTo(500);
+        assertThat(walletService.walletOf(userId).reserved()).isZero();
+    }
+
+    @Test
+    void releasingAnUnknownBookingRefLeavesATombstoneThatRefusesALateReserve() {
+        UUID userId = newFundedUser(500);
+        String ref = "booking-late-" + UUID.randomUUID();
+
+        assertThat(reservationService.releaseByBookingRef(ref).outcome())
+                .isEqualTo(ReservationService.ReleaseByRefOutcome.NOTHING_TO_RELEASE);
+        assertThatThrownBy(() -> reservationService.reserve(userId, 200, ref, FAR_EXPIRY))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("released");
+        assertThat(walletService.walletOf(userId).available()).isEqualTo(500);
+        assertThat(reservationService.releaseByBookingRef(ref).outcome())
+                .isEqualTo(ReservationService.ReleaseByRefOutcome.NOTHING_TO_RELEASE);
+    }
+
+    /** Regression for the S20 change: an EXPIRED reservation is already released, so releasing it again is a no-op. */
+    @Test
+    void releasingAnExpiredReservationIsANoOpNotAConflict() {
+        UUID userId = newFundedUser(500);
+        String ref = "booking-exp-" + UUID.randomUUID();
+        CoinReservation r = reservationService.reserve(userId, 200, ref, FAR_EXPIRY);
+        assertThat(reservationService.expire(r.id())).isTrue();
+
+        reservationService.release(r.id());
+        assertThat(reservationService.releaseByBookingRef(ref).outcome())
+                .isEqualTo(ReservationService.ReleaseByRefOutcome.ALREADY_RELEASED);
+        assertThat(reservationService.find(r.id()).status()).isEqualTo(ReservationStatus.EXPIRED);
+        assertThat(walletService.walletOf(userId).available()).isEqualTo(500);
+    }
+
+    @Test
+    void releaseByBookingRefRefusesACommittedReservation() {
+        UUID userId = newFundedUser(500);
+        String ref = "booking-com-" + UUID.randomUUID();
+        CoinReservation r = reservationService.reserve(userId, 200, ref, FAR_EXPIRY);
+        reservationService.commit(r.id());
+        assertThatThrownBy(() -> reservationService.releaseByBookingRef(ref))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("COMMITTED");
+        assertThat(walletService.walletOf(userId).available()).isEqualTo(300);
+    }
+
+    /**
+     * A late reserve racing the saga's compensation, 200 times. Either the release saw the
+     * reservation and released it, or it left a tombstone and the reserve was refused. Never a
+     * RESERVED reservation left behind after the release returned. Break-it: without the advisory
+     * lock in reserve, a reserve can insert between the release's lookup and its tombstone, and an
+     * orphan RESERVED reservation survives.
+     */
+    @Test
+    void aLateReserveRacingReleaseByRefNeverLeavesAnOrphan() throws Exception {
+        UUID userId = newFundedUser(100_000);
+        int iterations = 200;
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CyclicBarrier barrier = new CyclicBarrier(2);
+        int tombstoned = 0;
+        int released = 0;
+        try {
+            for (int i = 0; i < iterations; i++) {
+                String ref = "booking-race-" + UUID.randomUUID();
+                Future<Boolean> reserve = pool.submit(() -> {
+                    barrier.await(10, TimeUnit.SECONDS);
+                    try {
+                        reservationService.reserve(userId, 10, ref, FAR_EXPIRY);
+                        return true;
+                    } catch (ConflictException e) {
+                        return false;
+                    }
+                });
+                Future<ReservationService.ReleaseByRefResult> release = pool.submit(() -> {
+                    barrier.await(10, TimeUnit.SECONDS);
+                    return reservationService.releaseByBookingRef(ref);
+                });
+                boolean reserved = reserve.get(10, TimeUnit.SECONDS);
+                ReservationService.ReleaseByRefOutcome outcome = release.get(10, TimeUnit.SECONDS).outcome();
+                if (reserved) {
+                    assertThat(outcome).as("iteration %d", i).isEqualTo(ReservationService.ReleaseByRefOutcome.RELEASED);
+                    released++;
+                } else {
+                    assertThat(outcome).as("iteration %d", i).isEqualTo(ReservationService.ReleaseByRefOutcome.NOTHING_TO_RELEASE);
+                    tombstoned++;
+                }
+                assertThat(jdbcClient.sql("SELECT COUNT(*)::int FROM coin_reservations WHERE booking_ref = :r AND status = 'RESERVED'")
+                        .param("r", ref).query(Integer.class).single()).as("iteration %d: orphan", i).isZero();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        System.out.printf("reserve-vs-release-by-ref: %d released, %d tombstoned of %d%n", released, tombstoned, iterations);
+        assertThat(walletService.walletOf(userId).available()).isEqualTo(100_000);
+        assertThat(walletService.walletOf(userId).reserved()).isZero();
     }
 }
