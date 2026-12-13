@@ -27,6 +27,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
  *
  * <p>Status mapping: {@link UnauthorizedException} -> 401, {@link NotFoundException}
  * -> 404, {@link ConflictException} and {@link InsufficientBalanceException} -> 409,
+ * {@link TooManyRequestsException} -> 429 (+ Retry-After),
  * {@link ValidationException} and bean-validation failures ({@code @Valid}) -> 422,
  * other domain exceptions -> 400. Standard Spring MVC errors (malformed JSON 400,
  * unknown route 404, wrong method 405, unsupported media type 415, ...) are
@@ -61,6 +62,15 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(BadRequestException.class)
     public ProblemDetail handleBadRequest(BadRequestException ex) {
         return problem(HttpStatus.BAD_REQUEST, ex);
+    }
+
+    /** 429; {@code Retry-After} in whole seconds, rounded up, when the limit says when it frees up. */
+    @ExceptionHandler(TooManyRequestsException.class)
+    public ResponseEntity<ProblemDetail> handleTooManyRequests(TooManyRequestsException ex) {
+        ResponseEntity.BodyBuilder response = ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS);
+        ex.retryAfter().ifPresent(d -> response.header(HttpHeaders.RETRY_AFTER,
+                Long.toString(Math.max(1, (d.toMillis() + 999) / 1000))));
+        return response.body(problem(HttpStatus.TOO_MANY_REQUESTS, ex));
     }
 
     @ExceptionHandler(DomainException.class)
