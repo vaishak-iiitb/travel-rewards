@@ -20,6 +20,7 @@ class IdempotencyServiceTest {
     static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
 
     static IdempotencyService service;
+    static JdbcClient jdbc;
 
     @BeforeAll
     static void migrateAndConnect() {
@@ -30,7 +31,8 @@ class IdempotencyServiceTest {
                 .migrate();
 
         DataSource dataSource = new DriverManagerDataSource(postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword());
-        service = new IdempotencyService(JdbcClient.create(dataSource));
+        jdbc = JdbcClient.create(dataSource);
+        service = new IdempotencyService(jdbc);
     }
 
     @Test
@@ -118,5 +120,65 @@ class IdempotencyServiceTest {
         pool.shutdown();
 
         assertThat(proceedCount).isEqualTo(1);
+    }
+
+    static void ageKey(String scope, String key, java.time.Instant createdAt) {
+        jdbc.sql("UPDATE idempotency_keys SET created_at = :t WHERE scope = :s AND idem_key = :k")
+                .param("t", java.sql.Timestamp.from(createdAt)).param("s", scope).param("k", key).update();
+    }
+
+    static int keysIn(String scope) {
+        return jdbc.sql("SELECT COUNT(*)::int FROM idempotency_keys WHERE scope = :s").param("s", scope).query(Integer.class).single();
+    }
+
+    /**
+     * Retention: only COMPLETED keys older than the cutoff go, in batches; a purged key then runs as a new
+     * request. Break-it: without the status filter the IN_PROGRESS key was deleted too.
+     */
+    @Test
+    void purgeDeletesOnlyOldCompletedKeysInBatches() {
+        String scope = "purge-" + java.util.UUID.randomUUID();
+        java.time.Instant cutoff = java.time.Instant.parse("2026-06-10T00:00:00Z");
+        for (int i = 0; i < 5; i++) {
+            service.begin(scope, "old-" + i, "h");
+            service.complete(scope, "old-" + i, 201, "{}");
+            ageKey(scope, "old-" + i, cutoff.minusSeconds(60 + i));
+        }
+        service.begin(scope, "recent", "h");
+        service.complete(scope, "recent", 201, "{}");
+        ageKey(scope, "recent", cutoff.plusSeconds(1));
+        service.begin(scope, "inflight", "h");
+        ageKey(scope, "inflight", cutoff.minusSeconds(3600));
+
+        // other tests' keys carry now() and are untouched by this cutoff
+        assertThat(service.purgeCompletedBefore(cutoff, 2)).as("3 batches: 2 + 2 + 1").isEqualTo(5);
+        assertThat(keysIn(scope)).as("recent + in progress remain").isEqualTo(2);
+        assertThat(service.purgeCompletedBefore(cutoff, 2)).isZero();
+
+        assertThat(service.begin(scope, "old-0", "different-hash"))
+                .as("a purged key is a brand-new key").isInstanceOf(IdempotencyOutcome.Proceed.class);
+    }
+
+    @Test
+    void retentionShorterThanADayIsRefused() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new IdempotencyKeyCleanup(service, java.time.Clock.systemUTC(),
+                java.time.Duration.ofHours(23), new io.micrometer.core.instrument.simple.SimpleMeterRegistry()))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void theCleanupJobUsesTheClockAndRetention() {
+        String scope = "job-" + java.util.UUID.randomUUID();
+        service.begin(scope, "k", "h");
+        service.complete(scope, "k", 200, "{}");
+        java.time.Instant created = java.time.Instant.parse("2026-01-01T00:00:00Z");
+        ageKey(scope, "k", created);
+        var meters = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        java.time.Duration week = java.time.Duration.ofDays(7);
+        new IdempotencyKeyCleanup(service, java.time.Clock.fixed(created.plus(week), java.time.ZoneOffset.UTC), week, meters).run();
+        assertThat(keysIn(scope)).as("exactly 7 days old: not yet").isEqualTo(1);
+        new IdempotencyKeyCleanup(service, java.time.Clock.fixed(created.plus(week).plusMillis(1), java.time.ZoneOffset.UTC), week, meters).run();
+        assertThat(keysIn(scope)).isZero();
+        assertThat(meters.counter("idempotency.keys.purged").count()).isGreaterThanOrEqualTo(1);
     }
 }

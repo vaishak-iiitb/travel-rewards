@@ -38,13 +38,16 @@ public class BookingJobs {
     private final OutboxPublisher publisher;
     private final int sagaBatch;
     private final int sagaMaxSteps;
+    private final com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyCleanup;
 
     public BookingJobs(HoldService holds, MeterRegistry meters, JdbcClient jdbc, DataSource dataSource, Clock clock,
                        SagaRunner sagaRunner, KafkaTemplate<String, String> kafka,
                        @Value("${booking.hold.sweep-batch:100}") int batch,
                        @Value("${booking.hold.sweep-max-batches:20}") int maxBatches,
                        @Value("${booking.saga.run-batch:50}") int sagaBatch,
-                       @Value("${booking.saga.max-steps-per-run:20}") int sagaMaxSteps) {
+                       @Value("${booking.saga.max-steps-per-run:20}") int sagaMaxSteps,
+                       com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyCleanup) {
+        this.idempotencyCleanup = idempotencyCleanup;
         this.sweeper = new HoldSweeper(holds, batch, maxBatches, meters);
         this.sagaRunner = sagaRunner;
         this.sagaBatch = sagaBatch;
@@ -83,6 +86,11 @@ public class BookingJobs {
         } catch (RuntimeException e) {
             log.warn("saga recovery run failed; next run retries: {}", e.toString());
         }
+    }
+
+    @Scheduled(cron = "${idempotency.cleanup-cron:0 45 3 * * *}", zone = "UTC")
+    void purgeIdempotencyKeys() {
+        idempotencyCleanup.run();
     }
 
     @Scheduled(fixedDelayString = "${booking.outbox.publish-interval:500ms}")

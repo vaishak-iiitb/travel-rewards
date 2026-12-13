@@ -58,6 +58,7 @@ After the ticket is issued the saga never undoes it. If rewards or payment is do
 | 409 | `INSUFFICIENT_COINS` | `coins_to_use` > coins available in the wallet now (the detail says how many) |
 | 409 | `IDEMPOTENCY_KEY_IN_PROGRESS` | only if the first request with this key is still running (normally the retry waits and replays) |
 | 422 | `IDEMPOTENCY_KEY_REUSED` | same key, different body |
+| 409 | `IDEMPOTENCY_KEY_EXPIRED` | the key was used for a booking more than 7 days ago and its stored response has been purged; no second booking is created. Use a new key |
 | 422 | `FLIGHT_DEPARTED` | departure time has passed |
 | 422 | `COINS_EXCEED_FARE` | coins worth more than the total |
 | 422 | `CARD_TOKEN_REQUIRED` / `INVALID_CARD_TOKEN` / `PAN_NOT_ACCEPTED` | cash part with no token, a malformed token, or a card number |

@@ -85,7 +85,7 @@ Real payments, cards, airlines or GDS. Multi-currency. A UI: the Flutter client 
 - **After the pivot, a saga can need a human:** if rewards or payment are down longer than a reservation (1 h) or an authorization (7 days) lives, the saga retries and is flagged by `booking.saga.stuck` ([docs/runbook.md](docs/runbook.md)).
 - **Logout gaps:** a logged-out access token stays valid at booking-service for up to 15 minutes, because booking does not consult the denylist. The same happens at rewards while Redis is down.
 - **Rules:** rules load at startup (a change needs a restart), and they are judged by processing time, not by the event's timestamp.
-- **Cleanup:** `idempotency_keys` rows are never cleaned up.
+- **Retention:** idempotency keys are kept 7 days. A retry after that gets 409 at booking, and is treated as a new request at the internal rewards and payment APIs, which are idempotent by state.
 - **Payment simulator:** webhooks are unsigned; partial capture and refund are not supported.
 - **Rate limits:** they are fixed per rule, not adaptive load shedding.
 - **Scans and CI:** the OWASP dependency scan and the CI k6 smoke job have not yet run on GitHub.

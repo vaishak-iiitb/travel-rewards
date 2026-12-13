@@ -34,6 +34,15 @@ public class PaymentConfig {
     @Bean OutboxRepository outboxRepository(JdbcClient jdbc) { return new OutboxRepository(jdbc); }
     @Bean IdempotencyService idempotencyService(JdbcClient jdbc) { return new IdempotencyService(jdbc); }
 
+    /** Nightly purge of old Idempotency-Keys (ADR-20 retention). */
+    @Bean
+    com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyKeyCleanup(
+            com.travelrewards.commons.idempotency.IdempotencyService service, java.time.Clock clock,
+            io.micrometer.core.instrument.MeterRegistry meters,
+            @org.springframework.beans.factory.annotation.Value("${idempotency.retention:7d}") java.time.Duration retention) {
+        return new com.travelrewards.commons.idempotency.IdempotencyKeyCleanup(service, clock, retention, meters);
+    }
+
     @Bean
     IdempotentExecutor idempotentExecutor(IdempotencyService service, DataSource dataSource, ObjectMapper mapper) {
         return new IdempotentExecutor(service, dataSource, mapper);
@@ -61,6 +70,24 @@ public class PaymentConfig {
             log.warn("PAYMENT_API_KEY is not set: /payments and /admin accept unauthenticated calls (local dev only)");
         }
         return reg;
+    }
+
+    /** Nightly housekeeping; off with payment.jobs.enabled=false. */
+    @Configuration
+    @EnableScheduling
+    @ConditionalOnProperty(name = "payment.jobs.enabled", havingValue = "true", matchIfMissing = true)
+    static class Housekeeping {
+
+        private final com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyCleanup;
+
+        Housekeeping(com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyCleanup) {
+            this.idempotencyCleanup = idempotencyCleanup;
+        }
+
+        @Scheduled(cron = "${idempotency.cleanup-cron:0 45 3 * * *}", zone = "UTC")
+        void purgeIdempotencyKeys() {
+            idempotencyCleanup.run();
+        }
     }
 
     /** Webhook delivery runs only when a URL is configured. */

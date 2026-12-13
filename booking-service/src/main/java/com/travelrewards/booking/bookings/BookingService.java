@@ -67,8 +67,15 @@ public class BookingService {
     public BookingView create(UUID userId, String idempotencyKey, CreateBookingRequest req, Quote q) {
         Instant now = clock.instant();
         UUID bookingId = Ids.newId(clock);
-        bookings.insertBooking(new BookingRepository.NewBooking(bookingId, userId, req.fareBucketId(), q.passengers(),
-                q.totalPaise(), q.coins(), q.cashPaise(), idempotencyKey, now));
+        try {
+            bookings.insertBooking(new BookingRepository.NewBooking(bookingId, userId, req.fareBucketId(), q.passengers(),
+                    q.totalPaise(), q.coins(), q.cashPaise(), idempotencyKey, now));
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // The key's idempotency row was purged (retention, ADR-20) but its booking remains: never a
+            // second booking, and a clear answer instead of a 500.
+            throw new ConflictException("IDEMPOTENCY_KEY_EXPIRED",
+                    "This Idempotency-Key was already used for a booking whose stored response has expired; use a new key");
+        }
         for (int i = 0; i < req.passengers().size(); i++) {
             bookings.insertPassenger(Ids.newId(clock), bookingId, i + 1, req.passengers().get(i));
         }

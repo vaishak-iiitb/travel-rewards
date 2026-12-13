@@ -186,6 +186,20 @@ class BookingApiIntegrationTest {
         assertThat(WALLET_CALLS.get()).as("pre-check ran once, for the first request only").isEqualTo(1);
     }
 
+    /** After retention purges the key's row, a late retry gets a clear 409, never a second booking or a 500. */
+    @Test
+    void aRetryAfterTheKeyWasPurgedIs409AndCreatesNoSecondBooking() {
+        UUID user = UUID.randomUUID();
+        String key = key();
+        Map<String, Object> body = body(fare(0).id, 1, 0, "tok_visa");
+        assertThat(create(user, key, body).getStatusCode().value()).isEqualTo(202);
+        jdbc.sql("DELETE FROM idempotency_keys WHERE idem_key = :k").param("k", key).update();
+
+        assertProblem(create(user, key, body), 409, "IDEMPOTENCY_KEY_EXPIRED");
+        assertThat(userBookings(user)).isEqualTo(1);
+        assertThat(create(user, key(), body).getStatusCode().value()).as("a new key works").isEqualTo(202);
+    }
+
     @Test
     void theSameKeyWithADifferentPayloadIs422() {
         UUID user = UUID.randomUUID();

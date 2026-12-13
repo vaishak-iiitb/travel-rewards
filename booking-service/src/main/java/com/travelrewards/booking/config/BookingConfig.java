@@ -114,6 +114,15 @@ public class BookingConfig {
         return new BookingService(repo, mapper, clock);
     }
     @Bean IdempotencyService idempotencyService(JdbcClient jdbc) { return new IdempotencyService(jdbc); }
+
+    /** Nightly purge of old Idempotency-Keys (ADR-20 retention). */
+    @Bean
+    com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyKeyCleanup(
+            com.travelrewards.commons.idempotency.IdempotencyService service, java.time.Clock clock,
+            io.micrometer.core.instrument.MeterRegistry meters,
+            @org.springframework.beans.factory.annotation.Value("${idempotency.retention:7d}") java.time.Duration retention) {
+        return new com.travelrewards.commons.idempotency.IdempotencyKeyCleanup(service, clock, retention, meters);
+    }
     @Bean IdempotentExecutor idempotentExecutor(IdempotencyService service, DataSource dataSource, ObjectMapper mapper) {
         return new IdempotentExecutor(service, dataSource, mapper);
     }

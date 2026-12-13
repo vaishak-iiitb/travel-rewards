@@ -42,6 +42,15 @@ public class JobsConfig {
         return new ReconciliationService(jdbc, clock);
     }
 
+    /** Nightly purge of old Idempotency-Keys (ADR-20 retention). */
+    @Bean
+    com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyKeyCleanup(
+            com.travelrewards.commons.idempotency.IdempotencyService service, java.time.Clock clock,
+            io.micrometer.core.instrument.MeterRegistry meters,
+            @org.springframework.beans.factory.annotation.Value("${idempotency.retention:7d}") java.time.Duration retention) {
+        return new com.travelrewards.commons.idempotency.IdempotencyKeyCleanup(service, clock, retention, meters);
+    }
+
     @Bean
     RewardsJobs rewardsJobs(OutboxPublisher publisher, CoinExpiryService expiry, ReservationSweeper sweeper,
                             ReconciliationService reconciliation, MeterRegistry registry) {
@@ -52,5 +61,16 @@ public class JobsConfig {
     @EnableScheduling
     @ConditionalOnProperty(name = "rewards.jobs.enabled", havingValue = "true", matchIfMissing = true)
     static class Scheduling {
+
+        private final com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyCleanup;
+
+        Scheduling(com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyCleanup) {
+            this.idempotencyCleanup = idempotencyCleanup;
+        }
+
+        @org.springframework.scheduling.annotation.Scheduled(cron = "${idempotency.cleanup-cron:0 45 3 * * *}", zone = "UTC")
+        void purgeIdempotencyKeys() {
+            idempotencyCleanup.run();
+        }
     }
 }

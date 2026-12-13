@@ -94,3 +94,14 @@ The first version of the script read the balance as soon as it was above zero, w
 - **The quote is recomputed inside the transaction.** The pre-transaction quote exists only to fail fast. The one stored is computed in the same transaction as the insert, against the current price and seat count. Seats are still only advisory until the hold (S16) takes them.
 - **Booking reads the wallet, not a cached balance.** A cache or a Kafka-fed copy of balances would avoid the call, but it would be stale exactly when it matters, for example just after a redemption.
 - **Copying rather than sharing `ProblemAuthHandlers`.** Each service owns its web layer. Moving the class into commons would pull spring-security-web into the shared library for about 60 lines.
+
+## Addendum: key retention (after S35)
+The keys used to be kept forever. Now `IdempotencyService.purgeCompletedBefore` deletes COMPLETED rows older than 7 days, in batches of 1,000, and each service runs `IdempotencyKeyCleanup` nightly.
+- **Why 7 days, not the blueprint's 24-72 h.** Nothing is gained by cutting it fine. The table is small, and a longer window only means a late retry still replays. The real constraint is the other way round: retention must exceed every retry horizon. The saga's is short (15 min before the pivot), and after the pivot it relies on state, not keys.
+- **What a purged key means.** A retry with it is a new request. That is safe only because the business data refuses a repeat:
+  - booking: `UNIQUE (user_id, idempotency_key)`, giving 409 `IDEMPOTENCY_KEY_EXPIRED`;
+  - rewards: one reservation per `booking_ref`;
+  - payment: capture and void are no-ops in their end states.
+- **Race with the purge.** `begin` loses the insert, and the row is deleted before it can be read. `begin` simply tries once more; before, this path threw.
+- **Break-it.** Without the `status = 'COMPLETED'` filter, an IN_PROGRESS key was deleted too (6 rows, not 5). Without the duplicate-key mapping, a late retry got a 500.
+
