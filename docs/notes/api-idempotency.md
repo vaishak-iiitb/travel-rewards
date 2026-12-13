@@ -41,13 +41,13 @@ The race between steps 1 and 3 is harmless: the executor still decides.
 
 **The pre-check fails open.** If rewards times out, errors or is down, the booking is accepted, a counter (`booking.rewards.wallet.unavailable`) is incremented, and a warning is logged. The pre-check is advisory. The saga's coin reservation (a TCC reserve at rewards, S20/S21) is what actually prevents spending coins twice. If that reservation fails, the booking ends FAILED with a reason. Failing closed would make booking only as available as rewards, for a check that is not the safety mechanism.
 
-**A 401 from rewards is different.** It fails the booking request with 401. Booking validates tokens itself (below) but cannot see rewards' logout denylist. Rewards can, so if it rejects the token, the user has logged out and booking agrees.
+**A 401 from rewards is different.** It fails the booking request with 401. Booking validates tokens itself (below) and now reads the same logout denylist (ADR-21 addendum). If rewards still rejects the token, the user has logged out and booking agrees.
 
 ## Trusting a token booking did not issue
 
 Rewards signs user tokens with RS256. Booking holds only the public key (`user-jwt-public.pem`, written by `make keys`) and validates locally: signature, `exp` with zero skew against the injected clock, `iss`, `aud`, and `scope=user`. Validation needs no call to rewards, so search and booking reads keep working while rewards is down.
 
-The cost is revocation. A token revoked by logout stays valid at booking until it expires, at most 15 minutes. Coin bookings narrow this, because rewards re-checks the token. A cash-only booking with a revoked token is accepted. This is listed under known issues. The fix would be to share the denylist (booking reading rewards' Redis keys) or to use shorter tokens. Both were rejected for now: the first couples booking to rewards' storage layout, and the second costs more refresh traffic.
+The cost is revocation. A token revoked by logout stays valid at booking until it expires, at most 15 minutes. Coin bookings narrow this, because rewards re-checks the token. A cash-only booking with a revoked token is accepted. *Superseded after S35:* booking now reads the shared denylist. The key format lives in one class in commons (`AccessTokenDenylist`), so the coupling is a compiled-in contract, not a copy of rewards' layout. See the ADR-21 addendum.
 
 The user id always comes from the token's `sub`, never from the path or body. `GET /api/bookings/{id}` filters on `user_id`, so another user's booking is a 404 `BOOKING_NOT_FOUND`, the same response as for a booking that does not exist.
 

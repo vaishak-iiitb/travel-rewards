@@ -1,5 +1,6 @@
 package com.travelrewards.rewards.auth;
 
+import com.travelrewards.commons.security.AccessTokenDenylist;
 import com.travelrewards.commons.error.ConflictException;
 import com.travelrewards.commons.error.UnauthorizedException;
 import com.travelrewards.commons.id.Ids;

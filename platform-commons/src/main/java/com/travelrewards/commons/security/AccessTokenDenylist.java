@@ -1,6 +1,5 @@
-package com.travelrewards.rewards.auth;
+package com.travelrewards.commons.security;
 
-import com.travelrewards.commons.security.JwtSupport;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -14,7 +13,9 @@ import org.springframework.security.oauth2.jwt.Jwt;
 /**
  * Logout for stateless tokens (ADR-21): the access token's {@code jti} is
  * stored in Redis until the token would have expired anyway, and the decoder
- * rejects listed tokens.
+ * rejects listed tokens. Rewards writes the list (logout); rewards and booking
+ * both read it from the same Redis, so a logged-out token is refused at both
+ * (ADR-21 addendum). Keys: {@code auth:denylist:<jti>}.
  *
  * <p><b>Fail-open.</b> If Redis is unreachable, tokens are accepted (and a
  * warning is logged). The exposure is bounded by the 15-minute access TTL,

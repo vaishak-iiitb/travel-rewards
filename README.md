@@ -83,7 +83,7 @@ Real payments, cards, airlines or GDS. Multi-currency. A UI: the Flutter client 
   - Next: size the connection pool, then measure again.
 - **Delivery is at-least-once.** Exactly-once *effect* comes from idempotent consumers; `booking.events.v1` consumers must dedupe by `event_id`.
 - **After the pivot, a saga can need a human:** if rewards or payment are down longer than a reservation (1 h) or an authorization (7 days) lives, the saga retries and is flagged by `booking.saga.stuck` ([docs/runbook.md](docs/runbook.md)).
-- **Logout gaps:** a logged-out access token stays valid at booking-service for up to 15 minutes, because booking does not consult the denylist. The same happens at rewards while Redis is down.
+- **Logout gap while Redis is down:** rewards and booking both check the logout denylist in Redis. If Redis is unreachable, both fail open, and a logged-out access token stays valid until it expires (at most 15 minutes). Refresh tokens are revoked durably in Postgres.
 - **Rules:** rules load at startup (a change needs a restart), and they are judged by processing time, not by the event's timestamp.
 - **Retention:** idempotency keys are kept 7 days. A retry after that gets 409 at booking, and is treated as a new request at the internal rewards and payment APIs, which are idempotent by state.
 - **Payment simulator:** partial capture and refund are not supported. Webhooks are signed (HMAC-SHA256 with a timestamp) when `PAYMENT_WEBHOOK_SECRET` is set, but nothing in this repo receives them yet.

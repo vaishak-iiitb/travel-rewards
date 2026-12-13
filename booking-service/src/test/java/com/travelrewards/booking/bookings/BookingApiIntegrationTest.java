@@ -9,7 +9,9 @@ import com.travelrewards.booking.flights.FlightSeeder;
 import com.travelrewards.booking.rewards.RewardsWalletClient;
 import com.travelrewards.booking.testsupport.MutableClock;
 import com.travelrewards.commons.error.UnauthorizedException;
+import com.travelrewards.commons.security.AccessTokenDenylist;
 import com.travelrewards.commons.security.JwtSupport;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -92,6 +94,7 @@ class BookingApiIntegrationTest {
     @Autowired FlightSeeder seeder;
     @Autowired JdbcClient jdbc;
     @Autowired UserTokenKeys keys;
+    @Autowired StringRedisTemplate redisTemplate;
     final ObjectMapper json = new ObjectMapper();
     static boolean seeded;
     JwtEncoder encoder;
@@ -109,6 +112,19 @@ class BookingApiIntegrationTest {
     }
 
     // --- happy path and the one-transaction write ---
+
+    @Test
+    void aTokenRevokedByLogoutAtRewardsIsRefusedHereToo() {
+        UUID user = UUID.randomUUID();
+        String jti = UUID.randomUUID().toString();
+        String revoked = token(user, jti);
+        // what rewards' logout does: list the jti in the shared Redis until the token would expire
+        new AccessTokenDenylist(redisTemplate, CLOCK).deny(jti, CLOCK.instant().plus(Duration.ofMinutes(15)));
+
+        assertThat(listWith(revoked).getStatusCode().value()).isEqualTo(401);
+        assertThat(listWith(token(user, UUID.randomUUID().toString())).getStatusCode().value())
+                .as("another token of the same user is unaffected").isEqualTo(200);
+    }
 
     @Test
     void createReturns202AndWritesBookingPassengersAndSagaTogether() throws Exception {
@@ -435,8 +451,12 @@ class BookingApiIntegrationTest {
     }
 
     String token(UUID user) {
+        return token(user, UUID.randomUUID().toString());
+    }
+
+    String token(UUID user, String jti) {
         Instant now = CLOCK.instant();
-        JwtClaimsSet claims = JwtClaimsSet.builder().issuer("travel-rewards").subject(user.toString())
+        JwtClaimsSet claims = JwtClaimsSet.builder().id(jti).issuer("travel-rewards").subject(user.toString())
                 .audience(List.of("travel-rewards-api")).issuedAt(now).expiresAt(now.plus(Duration.ofMinutes(15)))
                 .claim("scope", "user").build();
         return encoder.encode(JwtEncoderParameters.from(JwsHeader.with(SignatureAlgorithm.RS256).build(), claims))
@@ -451,6 +471,12 @@ class BookingApiIntegrationTest {
             h.set("Idempotency-Key", key);
         }
         return http.exchange("/api/bookings", HttpMethod.POST, new HttpEntity<>(body, h), String.class);
+    }
+
+    ResponseEntity<String> listWith(String bearer) {
+        HttpHeaders h = new HttpHeaders();
+        h.setBearerAuth(bearer);
+        return http.exchange("/api/bookings", HttpMethod.GET, new HttpEntity<>(h), String.class);
     }
 
     ResponseEntity<String> get(UUID user, String path) {

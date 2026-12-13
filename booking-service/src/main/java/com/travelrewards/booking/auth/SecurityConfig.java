@@ -1,8 +1,11 @@
 package com.travelrewards.booking.auth;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.travelrewards.commons.security.AccessTokenDenylist;
 import com.travelrewards.commons.security.JwtSupport;
 import java.time.Clock;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -18,9 +21,9 @@ import org.springframework.security.web.header.writers.StaticHeadersWriter;
 
 /**
  * One chain: flight search, health and API docs are public; everything else needs a user access
- * token (RS256, iss/aud as rewards issues them, scope=user). Booking cannot see rewards' Redis
- * denylist, so a token revoked by logout stays usable here until it expires (at most 15 min); see
- * docs/notes/api-idempotency.md. Calls that spend coins are re-checked by rewards with the same token.
+ * token (RS256, iss/aud as rewards issues them, scope=user). Logout is honoured too: the decoder
+ * reads the access-token denylist rewards writes to the shared Redis ({@code booking.auth.denylist-enabled},
+ * default on; fails open like rewards' own check, ADR-21 addendum).
  */
 @Configuration
 @EnableConfigurationProperties(AuthProperties.class)
@@ -37,8 +40,11 @@ public class SecurityConfig {
     }
 
     @Bean
-    JwtDecoder userJwtDecoder(UserTokenKeys keys, Clock clock, AuthProperties props) {
-        return JwtSupport.decoder(keys.publicKey(), clock, props.issuer(), props.audience());
+    JwtDecoder userJwtDecoder(UserTokenKeys keys, Clock clock, AuthProperties props, StringRedisTemplate redis,
+                              @Value("${booking.auth.denylist-enabled:true}") boolean denylistEnabled) {
+        return denylistEnabled
+                ? JwtSupport.decoder(keys.publicKey(), clock, props.issuer(), props.audience(), new AccessTokenDenylist(redis, clock))
+                : JwtSupport.decoder(keys.publicKey(), clock, props.issuer(), props.audience());
     }
 
     @Configuration

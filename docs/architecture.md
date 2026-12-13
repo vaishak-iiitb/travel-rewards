@@ -42,9 +42,9 @@ flowchart TB
     kafka[(Kafka 3.9 KRaft)]
 
     rewards[rewards-service] --> rdb
-    rewards -->|refresh-token denylist, rate limits| redis
+    rewards -->|access-token denylist, rate limits| redis
     booking[booking-service] --> bdb
-    booking -->|search cache, rate limits| redis
+    booking -->|search cache, rate limits, velocity, denylist reads| redis
     payment[payment-simulator] --> pdb
     rewards <--> kafka
     booking --> kafka

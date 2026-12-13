@@ -67,4 +67,4 @@ Invariant numbers refer to HANDOFF 3.2:
 - No load shedding at booking's edge yet (S25). A burst queues on Tomcat threads.
 - Booking's outbox has no lag or unpublished metric (rewards has both). Planned for S24.
 - Breaker and bulkhead settings are defaults, not tuned against measured load (S26).
-- A user token revoked in rewards stays valid in booking until it expires (≤ 15 min): booking validates signatures locally and has no denylist.
+- A user token revoked in rewards is refused by booking too: both read the same Redis denylist. While Redis is down, both fail open, and the token stays valid until it expires (≤ 15 min).

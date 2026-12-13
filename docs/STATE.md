@@ -33,7 +33,7 @@ validation/ EventSchemaValidator, SchemaValidationException (hand-rolled; not ye
 ```
 
 ## platform-commons (com.travelrewards.commons)
-S12: `security/` PemKeys (load/generate/toPem RSA PEM), JwtSupport.encoder(pub, priv, kid) / decoder(pub, clock, issuer, audience, extraValidators...) (RS256 pinned, zero clock skew, iss+aud checked), ServiceTokenIssuer(encoder, clock, serviceName, audience, scopes, ttl).token() (cached until <1/4 TTL left; for booking-service in S17), CurrentUser.id() (UUID from JWT sub).
+S12: `security/` PemKeys (load/generate/toPem RSA PEM), JwtSupport.encoder(pub, priv, kid) / decoder(pub, clock, issuer, audience, extraValidators...) (RS256 pinned, zero clock skew, iss+aud checked), ServiceTokenIssuer(encoder, clock, serviceName, audience, scopes, ttl).token() (cached until <1/4 TTL left; for booking-service in S17), CurrentUser.id() (UUID from JWT sub), AccessTokenDenylist(redis, clock) (auth:denylist:<jti>, TTL = remaining life, fail-open, OAuth2TokenValidator; moved from rewards after S35, read by rewards + booking).
 S13: `idempotency/IdempotentExecutor(IdempotencyService, DataSource, ObjectMapper).execute(scope, key, requestForHash, Supplier<ResponseEntity<?>>) -> ResponseEntity<String>`: key row + effect + stored response in ONE tx (failed action leaves no key; concurrent same key waits then replays); header `Idempotent-Replayed`; only successes stored; 400 IDEMPOTENCY_KEY_REQUIRED/INVALID, 409 IN_PROGRESS, 422 IDEMPOTENCY_KEY_REUSED. `error/BadRequestException` (400). GlobalExceptionHandler also maps @RequestParam constraint failures (HandlerMethodValidationException) to 422 VALIDATION_FAILED + fields.
 S12: GlobalExceptionHandler extends ResponseEntityExceptionHandler; ProblemDetail property is `error_code` (was errorCode); 401 UnauthorizedException, 404, 409, 422 (incl. @Valid -> VALIDATION_FAILED + `fields` map with snake_case keys), other DomainException 400, anything else 500 (logged, generic detail).
 S11: `OutboxPublisher(JdbcClient, DataSource, OutboxSender, Clock, batchSize)`.publishBatch() (pg_try_advisory_xact_lock leader + FOR UPDATE SKIP LOCKED, id order, stop at first failed send) / cleanup(Duration) / unpublishedCount() / oldestUnpublishedAge() / isPublished(eventId); `OutboxSender` (sync send, throw = not sent); `OutboxRow`.
@@ -68,7 +68,6 @@ auth/  (S12)
   AuthProperties (auth.*: keys-dir, dev-generate-keys, access-ttl 15m, refresh-ttl 30d, bcrypt-strength 12, issuer travel-rewards, audience travel-rewards-api, service-issuer booking-service, service-audience rewards-service)
   JwtKeys.load(props): user + service key pairs from keys-dir PEM files, or ephemeral when dev-generate-keys
   UserRepository, RefreshTokenRepository (sha256 hash stored, never the token), AccessTokenIssuer (sub=userId, scope user, jti, no PII)
-  AccessTokenDenylist  Redis auth:denylist:<jti> TTL = token remaining life; fail-open; also an OAuth2TokenValidator
   AuthService register/login (dummy BCrypt on unknown email)/refresh (rotate; reuse of a ROTATED token -> revoke whole family)/logout (revoke family + denylist jti)
   AuthController POST /api/auth/{register,login,refresh,logout}; MeController GET /api/me, GET /api/users/{id} (404 unless caller); InternalPingController GET /internal/ping
   SecurityConfig: user decoder @Primary (+denylist); serviceJwtDecoder; FilterChains (only in servlet web apps): @Order(1) /internal/** needs SCOPE_rewards:reserve (service token), @Order(2) rest needs SCOPE_user; stateless, no CSRF (bearer only)
@@ -132,7 +131,7 @@ jobs/    (S22) BookingJobs also: SagaRunner.runDue every booking.saga.run-interv
          (S17) HoldSweeper(holds, batchSize, maxBatches, MeterRegistry).sweep() -> int: batches of expireDue until a short batch or maxBatches; metrics booking.holds.swept (counter), booking.holds.sweep.duration (timer)
          BookingJobs (@EnableScheduling, iff booking.jobs.enabled, default true): sweeps every booking.hold.sweep-interval (5s), batch 100, max 20 batches; gauge booking.holds.active
 auth/    (S18) AuthProperties(keysDir ops/keys, devGenerateKeys, issuer travel-rewards, audience travel-rewards-api); UserTokenKeys.load (user-jwt-public.pem only; dev mode = ephemeral pair)
-         SecurityConfig: JwtDecoder userJwtDecoder (JwtSupport.decoder, no denylist); one chain: GET /api/flights/search + health/info + api-docs public, rest SCOPE_user; ProblemAuthHandlers (copy of rewards')
+         SecurityConfig: JwtDecoder userJwtDecoder (JwtSupport.decoder + commons AccessTokenDenylist, booking.auth.denylist-enabled default true); one chain: GET /api/flights/search + health/info + api-docs public, rest SCOPE_user; ProblemAuthHandlers (copy of rewards')
 rewards/ (S18) RewardsWalletClient.availableCoins(userToken) -> OptionalLong; HttpRewardsWalletClient (GET {booking.rewards.base-url}/api/wallet, forwards the user token, connect 500ms / read 1500ms; 401 -> UnauthorizedException; anything else -> empty + counter booking.rewards.wallet.unavailable)
 clients/ (S20) RemoteResult<T> = Ok(value) | Rejected(status, errorCode, detail) | Unavailable(reason, maybeExecuted)
          ResilientHttp(name, baseUrl, ResilienceSettings, mapper, meters).post(op, path, body, headers, parse, okStatuses...): Retry(CircuitBreaker(Bulkhead(call))), Resilience4j 2.3.0;
@@ -227,7 +226,6 @@ S10 added: RetryRoutingTest 10, BackoffTest 5, CardTransactionProcessorTest 10, 
 - Earn amount comes from the AUTHORIZED event's stored amount; a CLEARED with a different amount is not applied.
 - idempotency_keys: COMPLETED rows purged after 7d (IdempotencyKeyCleanup, nightly 03:45 UTC, all 3 services; V007/V007/V003 partial index). Booking maps a purged-key retry to 409 IDEMPOTENCY_KEY_EXPIRED. Outbox: published rows deleted after 7d in all 3 services (OutboxRepository.deletePublishedBefore in booking BookingJobs and payment PaymentConfig.Housekeeping, cron outbox.cleanup-cron; payment.jobs.enabled). processed_messages: rows older than 30d purged nightly 04:00 UTC in rewards (ProcessedMessageRepository.deleteProcessedBefore, rewards.jobs.processed-messages-retention, V008 index); a later redelivery is still refused by the txn state machine (regression test in CardTransactionEventHandlerTest).
 - IdempotentExecutor suits local-DB actions only; booking's saga (remote calls) needs a stored-phase variant (S19/S20). IdempotentExecutor.isCompleted lets a controller skip a remote pre-check on replay.
-- Booking validates user tokens without rewards' denylist: a logged-out token stays usable at booking for <= 15 min (coin bookings are re-checked by rewards; cash-only are not).
 - The replayed 202 body is the original (PENDING) by design; GET shows the live status.
 - A coin reservation (3600s) or authorization (7d) that expires before commit/capture leaves the saga retrying forever and counted in booking.saga.stuck; resolution is manual (notes/saga-recovery.md).
 - Rate limits are fixed per rule (S25), not adaptive load shedding; breaker/bulkhead settings are ADR-23 defaults, not tuned.
@@ -244,4 +242,4 @@ S10 added: RetryRoutingTest 10, BackoffTest 5, CardTransactionProcessorTest 10, 
 - Consumer under a DB outage: each attempt can block for Hikari's 30s connection timeout; 100-record batches can then exceed max.poll.interval.ms -> rebalance + redelivery (safe, noisy). See docs/notes/consumer-reliability.md.
 - Spring Boot 3.5.0 pinned.
 - Test shutdown noise (since S11): the scheduled outbox poll can fire after the Postgres container stops ("rollback exception" log), and a surefire fork waits 30s for a lingering non-daemon thread. No test fails; not yet chased.
-- Denylist fails open: if Redis is down, a logged-out access token stays valid until it expires (max 15 min). Refresh tokens are still revoked in Postgres.
+- Denylist (rewards + booking, shared Redis) fails open: if Redis is down, a logged-out access token stays valid until it expires (max 15 min). Refresh tokens are still revoked in Postgres.

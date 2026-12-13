@@ -1,7 +1,7 @@
 # Authentication: JWT, refresh rotation, service tokens (S12)
 
 Code:
-- `rewards-service` `auth/` (AuthService, SecurityConfig, AccessTokenIssuer, AccessTokenDenylist, RefreshTokenRepository).
+- `rewards-service` `auth/` (AuthService, SecurityConfig, AccessTokenIssuer, RefreshTokenRepository); `platform-commons` `security/AccessTokenDenylist` (moved after S35 so booking reads it too).
 - `platform-commons` `security/` (PemKeys, JwtSupport, ServiceTokenIssuer, CurrentUser).
 
 Migration: V004 `refresh_tokens`. Decision: ADR-21.

@@ -1,5 +1,6 @@
 package com.travelrewards.rewards.auth;
 
+import com.travelrewards.commons.security.AccessTokenDenylist;
 import com.travelrewards.commons.security.JwtSupport;
 import java.time.Clock;
 import javax.sql.DataSource;
