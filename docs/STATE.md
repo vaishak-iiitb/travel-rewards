@@ -1,4 +1,4 @@
-# STATE.md (after S34)
+# STATE.md (after S35)
 
 Docs: docs/blueprint.md (architecture/ADRs/DDL), docs/BUILD_PLAN.md (sessions), docs/HANDOFF.md (brief), docs/HANDOFF_AUDIT.md (audit).
 
@@ -185,7 +185,7 @@ load-tests/ k6: search.js, create-booking.js (POLL=0 = POST only), lib/common.js
 Measured 2026-12-13 (M1 8 GiB, everything on one machine, swapping): search p95 2.5-3 ms up to 2000/s, cache on vs off at 1000/s = 765 vs 59,792 booking_db commits, Postgres CPU 1% vs 14%; bookings fine to 40/s (accept p95 31 ms, saga p95 178 ms server-side), saturate between 40 and 60/s and degrade (19-22 sagas/s at 60/s offered: overflow goes to the serial recovery runner); spend consumer 328 events/s. Invariants held after ~24k bookings.
 
 ## Docs (S32)
-README (pitch, invariants table, quick start with make run, measured results, limitations), docs/architecture.md (Mermaid), docs/adr/ADR-01..31 complete, docs/runbook.md (per alert, SQL checked against live schemas), docs/repo-structure.md, docs/api/README.md (index), docs/glossary.md. Fresh-clone check -> fix f2d107e (make run/stop). Interview notes in docs/interview/ (S33: Java/Spring/DB; S34: distributed systems). docker-compose pins `name: travel-rewards`: a clone shares the containers and the pgdata volume.
+README (pitch, invariants table, quick start with make run, measured results, limitations), docs/architecture.md (Mermaid), docs/adr/ADR-01..31 complete, docs/runbook.md (per alert, SQL checked against live schemas), docs/repo-structure.md, docs/api/README.md (index), docs/glossary.md. Fresh-clone check -> fix f2d107e (make run/stop). Interview notes in docs/interview/ (S33: Java/Spring/DB; S34: distributed systems; S35: project defense, system design, STAR stories, resume.md; index + cheat sheet in docs/interview/README.md). Not done: S27 tracing (stretch), S28-S31 Flutter (not installed). docker-compose pins `name: travel-rewards`: a clone shares the containers and the pgdata volume.
 
 ## e2e-tests (S23; Maven profile `e2e`, not in the default build)
 `make e2e` = make build + `mvn -B -Pe2e -pl e2e-tests test`. No dependency on project modules (HTTP + JDBC only).

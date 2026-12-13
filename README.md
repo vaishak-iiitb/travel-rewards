@@ -97,5 +97,6 @@ The full list: [docs/STATE.md](docs/STATE.md#known-issues--todos).
 - Layout: [docs/repo-structure.md](docs/repo-structure.md).
 - How it was built: in numbered sessions ([docs/BUILD_PLAN.md](docs/BUILD_PLAN.md)), each with a design note in [docs/notes/](docs/notes/), with the status in [docs/HANDOFF_AUDIT.md](docs/HANDOFF_AUDIT.md).
 - Terms: [docs/glossary.md](docs/glossary.md).
+- Interview notes and project defense: [docs/interview/](docs/interview/README.md).
 
 Stack: Java 21, Spring Boot 3.5 (web, security, JDBC with `JdbcClient`, no JPA), PostgreSQL 16 with Flyway, Kafka 3.9, Redis 7, Resilience4j, Micrometer and Prometheus, Testcontainers, ArchUnit, k6.
