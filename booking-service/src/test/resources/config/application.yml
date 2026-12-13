@@ -8,4 +8,6 @@ booking:
   saga:
     kickoff-enabled: false     # API tests assert the accepted (PENDING) state; saga tests drive the orchestrator directly
   ratelimit:
-    enabled: false             # on in RateLimitIntegrationTest only; other tests make many calls from one IP/user
+    enabled: false
+  velocity:
+    enabled: false             # on in VelocityIntegrationTest only (it needs Redis)             # on in RateLimitIntegrationTest only; other tests make many calls from one IP/user

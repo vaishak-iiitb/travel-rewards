@@ -32,7 +32,7 @@ flowchart LR
 - **Operate:**
   - Prometheus metrics and Grafana dashboards, with alerts on stuck sagas, reconciliation mismatches and outbox lag;
   - JSON logs with correlation, user, saga and booking ids;
-  - Redis rate limits, an Nginx edge, and a runbook.
+  - Redis rate limits (token bucket), booking velocity rules (a sliding-window log: at most 3 cards and Rs 5,00,000 on cards per user per 24 h; simulated risk controls), an Nginx edge, and a runbook.
 
 Architecture with all diagrams: [docs/architecture.md](docs/architecture.md). Decisions: [docs/adr/](docs/adr/).
 

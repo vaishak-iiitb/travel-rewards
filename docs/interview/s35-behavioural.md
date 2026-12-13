@@ -51,11 +51,11 @@ Each story below happened while this project was being built, and each is record
 
 ## 5. Cutting scope
 
-- **Situation.** The plan had 35 sessions, including a Flutter client (S28-S31) and an OpenTelemetry tracing stretch (S27).
+- **Situation.** The plan had 35 sessions, including a Flutter client (S28-S31), a menu of S27 stretch items (cancellation saga, velocity rules, CDC, async saga transport) and OpenTelemetry tracing (an ADR-24 stretch).
 - **Task.** Finish a defensible project with the time and tools available.
 - **Action.**
   - Flutter wasn't installed, so I cut S28-S31 and recorded that in the audit, ADR-27 and the README instead of shipping a half-client.
-  - I kept the plan's MVP line (S1-S23, S26, S32, S35) intact: ledger, wallet concurrency, idempotent consumer, outbox, holds, saga and failure suite, and load numbers.
+  - I built one S27 item (velocity rules, which reused the S25 rate-limit plumbing and touched no invariant) and left the others, which would each have reopened the saga. I kept the plan's MVP line (S1-S23, S26, S32, S35) intact: ledger, wallet concurrency, idempotent consumer, outbox, holds, saga and failure suite, and load numbers.
 - **Result.** Every claimed feature is tested, and every missing one is listed as a limitation.
 
 ## 6. A process bug: the quick start that only worked on my machine

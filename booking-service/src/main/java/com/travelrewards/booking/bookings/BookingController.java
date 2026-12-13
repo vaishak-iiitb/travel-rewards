@@ -11,6 +11,7 @@ import com.travelrewards.commons.security.CurrentUser;
 import jakarta.validation.Valid;
 import java.net.URI;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.UUID;
 import org.springframework.http.HttpHeaders;
@@ -41,10 +42,12 @@ public class BookingController {
     private final SagaRepository sagas;
     private final SagaKickoff kickoff;
     private final boolean kickoffEnabled;
+    private final Optional<VelocityRules> velocity;
 
     public BookingController(BookingService bookings, IdempotentExecutor idempotent, RewardsWalletClient wallet,
                              ObjectMapper mapper, SagaRepository sagas, SagaKickoff kickoff,
-                             @Value("${booking.saga.kickoff-enabled:true}") boolean kickoffEnabled) {
+                             @Value("${booking.saga.kickoff-enabled:true}") boolean kickoffEnabled,
+                             Optional<VelocityRules> velocity) {
         this.bookings = bookings;
         this.idempotent = idempotent;
         this.wallet = wallet;
@@ -52,6 +55,7 @@ public class BookingController {
         this.sagas = sagas;
         this.kickoff = kickoff;
         this.kickoffEnabled = kickoffEnabled;
+        this.velocity = velocity;
     }
 
     /**
@@ -74,6 +78,8 @@ public class BookingController {
                             + " coins available; this booking asks for " + quote.coins());
                 }
             }
+            // Last of the fail-fast checks, so a request that fails the cheap ones never uses up the window (S27).
+            velocity.ifPresent(v -> v.check(userId, key, req.cardToken(), quote.cashPaise()));
         }
         ResponseEntity<String> response = idempotent.execute(scope, key, Map.of("op", "create-booking", "body", req), () -> {
             BookingService.Quote quote = bookings.quote(req);

@@ -104,7 +104,8 @@ public final class Stack {
                 "--booking.hold.sweep-interval=1s",
                 "--booking.ratelimit.create-booking.burst=1000", "--booking.ratelimit.create-booking.per-minute=6000",
                 "--booking.ratelimit.search.burst=1000", "--booking.ratelimit.search.per-minute=6000",
-                "--booking.ratelimit.api.burst=1000", "--booking.ratelimit.api.per-minute=6000"), logs);
+                "--booking.ratelimit.api.burst=1000", "--booking.ratelimit.api.per-minute=6000",
+                "--booking.velocity.max-cash-paise=1000000000000"), logs);
 
         rewardsDb = new Db(pg + "rewards_db", postgres.getUsername(), postgres.getPassword());
         bookingDb = new Db(pg + "booking_db", postgres.getUsername(), postgres.getPassword());

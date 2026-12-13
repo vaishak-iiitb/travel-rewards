@@ -83,4 +83,4 @@ Each service has its own database in one Postgres instance (`ops/postgres/init.s
 - Static Kafka containers share topics between tests. Assert that "my messages are present", not exact counts.
 - Don't add new third-party dependencies without a reason.
 - `ArchitectureTest` in each module (ArchUnit core, plain `@Test`s; the ArchUnit JUnit engine runs nothing under Boot 3.5) enforces: no `Instant.now()`/`Clock.systemUTC()`/`Ids.newId()` etc., no `@Autowired` fields, no JPA, pure `*Transitions`, no other-service packages, no package cycles.
-- Rate limits (`<service>.ratelimit.*`, ADR-22) are on by default and off in the services' test yml; tests that need them set `<service>.ratelimit.enabled=true`. Login/register fail closed when Redis is down.
+- Rate limits (`<service>.ratelimit.*`, ADR-22) are on by default and off in the services' test yml; tests that need them set `<service>.ratelimit.enabled=true`. Login/register fail closed when Redis is down. Booking velocity rules (`booking.velocity.*`, S27: weighted sliding-window log in commons) are off in the test yml too and fail open.

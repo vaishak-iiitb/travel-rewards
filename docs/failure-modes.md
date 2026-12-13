@@ -50,6 +50,7 @@ Invariant numbers refer to HANDOFF 3.2:
 | Kafka down | `rewards.outbox.unpublished`, `rewards.outbox.lag.seconds` (booking has no outbox metric yet) | Kafka is not on any request path. Events wait in each service's outbox table and are published when Kafka returns, in order (advisory-lock leader). | OutboxPublisherTest, E03 (docker pause) |
 | Redis down | `booking.search.cache{result=error}` | The search cache fails open to Postgres. Redis health is not part of readiness. | SearchCacheFailOpenTest |
 | Redis down (rate limiter) | `ratelimit.decisions{result=error}`, a WARN per decision | Each rule follows its policy. Login and register fail closed (503 `RATE_LIMITER_UNAVAILABLE`); every other rule fails open, so bookings and search keep working without limits. The rewards access-token denylist also fails open (S12). | RateLimiterTest, booking RateLimitIntegrationTest, LoginRateLimitIntegrationTest |
+| Redis down (velocity rules, S27) | `velocity.decisions{result=error}`, a WARN per decision | Both booking velocity rules fail open: bookings are accepted unchecked. The gateway authorization and the database invariants are unaffected. | SlidingWindowLimiterTest, VelocityIntegrationTest |
 | Postgres down | readiness probe fails | Nothing to fall back to: requests fail with 5xx and are retried by clients with the same idempotency key. No partial effects, because each change is one local transaction. | (not tested) |
 
 ## Things retrying cannot fix
