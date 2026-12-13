@@ -46,9 +46,20 @@ public class FlightSearchService {
     private final Duration ttl;
     private final Duration jitter;
     private final RandomGenerator random;
+    private final boolean cacheEnabled;
 
     public FlightSearchService(FlightSearchRepository repository, SearchCache cache, Clock clock, ZoneId zone,
                                Duration ttl, Duration jitter, RandomGenerator random) {
+        this(repository, cache, clock, zone, ttl, jitter, random, true);
+    }
+
+    /**
+     * {@code cacheEnabled=false} (property booking.search.cache-enabled) sends every search straight to
+     * Postgres, with no Redis and no single flight. It exists for the S26 with/without-cache benchmark.
+     */
+    public FlightSearchService(FlightSearchRepository repository, SearchCache cache, Clock clock, ZoneId zone,
+                               Duration ttl, Duration jitter, RandomGenerator random, boolean cacheEnabled) {
+        this.cacheEnabled = cacheEnabled;
         this.repository = repository;
         this.cache = cache;
         this.clock = clock;
@@ -91,18 +102,27 @@ public class FlightSearchService {
 
     /** Cache-aside with a per-key single flight on a miss. */
     List<FareRow> rows(String origin, String destination, LocalDate date, String cabin) {
+        if (!cacheEnabled) {
+            return load(origin, destination, date, cabin);
+        }
         String key = key(origin, destination, date, cabin);
         return cache.get(key).orElseGet(() -> singleFlight.run(key, () -> {
             // A caller that missed just after another's load finished loads again: rare, harmless.
-            Instant dayStart = date.atStartOfDay(zone).toInstant();
-            List<FareRow> loaded = repository.find(origin, destination, dayStart,
-                    date.plusDays(1).atStartOfDay(zone).toInstant(), cabin);
+            List<FareRow> loaded = load(origin, destination, date, cabin);
             cache.put(key, loaded, ttlWithJitter());
             return loaded;
         }));
     }
 
+    private List<FareRow> load(String origin, String destination, LocalDate date, String cabin) {
+        Instant dayStart = date.atStartOfDay(zone).toInstant();
+        return repository.find(origin, destination, dayStart, date.plusDays(1).atStartOfDay(zone).toInstant(), cabin);
+    }
+
     public void evict(String origin, String destination, LocalDate date, String cabin) {
+        if (!cacheEnabled) {
+            return;
+        }
         cache.evict(key(origin, destination, date, cabin));
     }
 

@@ -1,4 +1,4 @@
-# STATE.md (after S25)
+# STATE.md (after S26)
 
 Docs: docs/blueprint.md (architecture/ADRs/DDL), docs/BUILD_PLAN.md (sessions), docs/HANDOFF.md (brief), docs/HANDOFF_AUDIT.md (audit).
 
@@ -180,6 +180,10 @@ RateLimitConfig per service (`<svc>.ratelimit.enabled`, default true; false in r
 ArchitectureTest (ArchUnit core 1.4.1 from Jupiter @Tests; the junit5 engine ran 0 rules) in commons (5), rewards/booking/payment (7 each): no wall clock (incl. Ids.newId()), no @Autowired fields, no JPA, *Transitions free of Spring/JDBC, no other-service packages, controllers without JdbcClient, no package cycles.
 Edge: ops/nginx/nginx.conf (`make edge-up`, compose profile edge, :8080 -> host 8081/8082; /internal, /admin, /actuator, /payments 404; limit_req per IP; 64k body; XFF overwritten; services behind it need SERVER_FORWARD_HEADERS_STRATEGY=native). OWASP: `mvn -Powasp verify -DskipTests` (dependency-check 13.0.0 aggregate, CVSS>=7 fails, ops/owasp-suppressions.xml), CI .github/workflows/dependency-scan.yml (weekly/pom changes/manual, NVD_API_KEY secret); never run to completion locally.
 
+## Load tests (S26; docs/benchmarks.md, docs/notes/performance.md)
+load-tests/ k6: search.js, create-booking.js (POLL=0 = POST only), lib/common.js (SCENARIO smoke|constant|ramp|spike|soak, RATE, open-model executors; smoke = behaviour thresholds only). scripts/: services.sh start|stop (3 jars, profile `loadtest` = raised rate limits, own PIDs in load-tests/.data/run), loadtest-prepare.sh (USERS with coins -> load-tests/.data/users.json, gitignored), saga-latency.sh (server-side saga percentiles), bench-spend.sh (simulator -> processed_messages rate). booking `booking.search.cache-enabled` (default true). CI job load-smoke (k6 smoke vs real jars; not yet run on GitHub).
+Measured 2026-12-13 (M1 8 GiB, everything on one machine, swapping): search p95 2.5-3 ms up to 2000/s, cache on vs off at 1000/s = 765 vs 59,792 booking_db commits, Postgres CPU 1% vs 14%; bookings fine to 40/s (accept p95 31 ms, saga p95 178 ms server-side), saturate between 40 and 60/s and degrade (19-22 sagas/s at 60/s offered: overflow goes to the serial recovery runner); spend consumer 328 events/s. Invariants held after ~24k bookings.
+
 ## e2e-tests (S23; Maven profile `e2e`, not in the default build)
 `make e2e` = make build + `mvn -B -Pe2e -pl e2e-tests test`. No dependency on project modules (HTTP + JDBC only).
 support/: Stack (Testcontainers Postgres w/ ops/postgres/init.sql, cp-kafka 7.6.1, redis:7; the 3 jars as processes on free ports; fresh keys under target/e2e/keys; booking saga timings shortened via args), ServiceProcess (start/kill=SIGKILL/freeze=SIGSTOP/thaw/restart, logs target/e2e/logs), Api (register/login, earn via spend-simulator jar, wallet, freshBucket(seats), book, awaitOutcome, awaitStepStarted (step log), chaos/chaosOff), Invariants.assertAll (quiesce, 6 invariants across 3 DBs, appends target/e2e-report.md), Db, Wait, Keys.
@@ -200,7 +204,8 @@ Names in events-contract `CardTransactionTopics` (MAIN, RETRY_5S, RETRY_1M, DLQ)
 postgres:16 host 5433 (rewards_db, booking_db, payment_db); redis 6379; kafka (apache/kafka:3.9.0) localhost:9092 / kafka:19092; kafka-ui http://localhost:8090. Make targets: up, down, reset, logs, ps, build, test, verify, verify-env, simulate (ARGS="...", incl. --user-ids=<uuid>,...), replay-dlq, keys (scripts/gen-keys.sh -> ops/keys, gitignored), obs-up/down, edge-up/down, e2e. rewards-service env: DB_URL, DB_USER, DB_PASSWORD, KAFKA_BOOTSTRAP_SERVERS (default localhost:9092), REDIS_HOST/REDIS_PORT, AUTH_KEYS_DIR (default ops/keys), AUTH_DEV_GENERATE_KEYS (default false). JSON over HTTP is snake_case, nulls omitted.
 
 ## Tests (Maven's own "Tests run" line is the truth)
-Verified 2026-12-13 after S25, `mvn -B verify` green: platform-commons 82, events-contract 18, rewards-service 205, booking-service 144, payment-simulator 45, spend-simulator 14 = 508.
+Verified 2026-12-13 after S26, `mvn -B verify` green: platform-commons 82, events-contract 18, rewards-service 205, booking-service 145, payment-simulator 45, spend-simulator 14 = 509.
+S26 added: SearchCacheSwitchTest 1.
 S25 added: RateLimiterTest 6, LoginRateLimitIntegrationTest 2, booking RateLimitIntegrationTest 4, ArchitectureTest 5+7+7+7.
 S21 added SagaStepsTest 10; S22 added SagaRecoveryTest 7; S23: e2e-tests 19 (separate, `make e2e`, not counted above); S24: ObservabilityIntegrationTest 3, AuthIntegrationTest +2, PaymentApiIntegrationTest +1 (crash before/after every forward step and compensation, post-pivot retries, expired reservation -> stuck, 20 concurrent runners). Fakes: saga/steps/FakeRewards, FakePayments.
 S19 added: SagaTransitionsTest 32 (29-row table), SagaBackoffTest 2, SagaOrchestratorTest 16 (fake steps, Postgres, Hikari 8 / barrier 8).
@@ -221,7 +226,8 @@ S10 added: RetryRoutingTest 10, BackoffTest 5, CardTransactionProcessorTest 10, 
 - Booking validates user tokens without rewards' denylist: a logged-out token stays usable at booking for <= 15 min (coin bookings are re-checked by rewards; cash-only are not).
 - The replayed 202 body is the original (PENDING) by design; GET shows the live status.
 - A coin reservation (3600s) or authorization (7d) that expires before commit/capture leaves the saga retrying forever and counted in booking.saga.stuck; resolution is manual (notes/saga-recovery.md).
-- Rate limits are fixed per rule (S25), not adaptive load shedding; breaker/bulkhead settings are ADR-23 defaults, not tuned (S26 measures first).
+- Rate limits are fixed per rule (S25), not adaptive load shedding; breaker/bulkhead settings are ADR-23 defaults, not tuned.
+- Saga throughput degrades past saturation (S26): kick-off pool overflow (queue 256) falls to the recovery runner, which runs due sagas serially. Candidates: parallel runner workers (SKIP LOCKED claims), booking Hikari pool sizing. Each needs a before/after measurement. The 5-min soak at 20/s was inconclusive (machine swapping); re-run on a quiet machine.
 - Spring's JdkClientHttpRequestFactory reports a read timeout as ResourceAccessException or a bare CancellationException (fix 22dccde); S20's clients must treat both as an ambiguous timeout.
 - Hold expiry lags by up to one sweep interval (5s) past expires_at; confirm refuses at expires_at regardless, so the lag only delays seats returning to sale.
 - Flake seen once (2026-12-13): a Testcontainers Postgres connection failed during SSL setup at container start (OutboxPublisherTest.setUp); the rerun passed. Watch for recurrence.

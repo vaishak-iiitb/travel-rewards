@@ -42,6 +42,7 @@ make keys          # RSA key pairs into ops/keys (gitignored); services read AUT
 make obs-up        # Prometheus :9090 + Grafana :3000 scraping services on the host (SPRING_PROFILES_ACTIVE=json-logs for JSON logs)
 make edge-up       # Nginx edge :8080 -> rewards/booking on the host (nginx -t first); start services with SERVER_FORWARD_HEADERS_STRATEGY=native
 mvn -Powasp verify -DskipTests   # OWASP dependency-check (downloads the NVD db; set NVD_API_KEY); CI: dependency-scan.yml
+scripts/services.sh start|stop   # the 3 jars in the background, profile loadtest; then scripts/loadtest-prepare.sh and k6 (load-tests/README.md)
 make e2e           # builds, then runs e2e-tests (profile e2e): the 3 jars as processes + fault injection, ~3-4 min
 ./scripts/demo-rewards.sh        # end-to-end API demo (service running with AUTH_KEYS_DIR=ops/keys)
 ./scripts/service-token.sh       # a 5-min booking-service token for /internal/** calls

@@ -91,8 +91,9 @@ public class BookingConfig {
     @Bean
     FlightSearchService flightSearchService(FlightSearchRepository repo, SearchCache cache, Clock clock, ZoneId bookingZone,
                                             @Value("${booking.search.cache-ttl:45s}") Duration ttl,
-                                            @Value("${booking.search.cache-ttl-jitter:15s}") Duration jitter) {
-        return new FlightSearchService(repo, cache, clock, bookingZone, ttl, jitter, RandomGenerator.getDefault());
+                                            @Value("${booking.search.cache-ttl-jitter:15s}") Duration jitter,
+                                            @Value("${booking.search.cache-enabled:true}") boolean cacheEnabled) {
+        return new FlightSearchService(repo, cache, clock, bookingZone, ttl, jitter, RandomGenerator.getDefault(), cacheEnabled);
     }
 
     // S16: inventory

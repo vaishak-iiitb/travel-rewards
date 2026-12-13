@@ -24,7 +24,7 @@ This project is about correctness under failure, retries and concurrency, so the
 
 ## What is not tested (yet)
 
-- **Load and latency.** Planned for S26 with k6. Until then this repository states no throughput or latency numbers.
+- **Load and latency in CI.** k6 runs in CI in smoke mode only (behaviour, not numbers). The measured results come from one laptop, with their caveats: docs/benchmarks.md. A soak on a quiet machine, virtual threads and multiple instances are still unmeasured.
 - **Postgres failover or loss.** Each service has a single database, and there is no replication.
 - **Network faults below HTTP** (packet loss, partitions between particular pairs). Hangs and crashes are covered; Toxiproxy-style faults are not.
 - **Clock skew between services.** All containers share the host clock.

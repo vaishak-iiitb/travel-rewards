@@ -65,6 +65,7 @@ booking:
   search:
     cache-ttl: 45s           # +/- jitter, see search-and-caching.md
     cache-ttl-jitter: 15s
+    cache-enabled: true      # false = every search goes to Postgres (S26 benchmark only)
 management:
   metrics:
     tags:
