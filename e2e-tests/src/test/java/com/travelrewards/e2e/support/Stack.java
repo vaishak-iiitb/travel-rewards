@@ -83,8 +83,12 @@ public final class Stack {
         int paymentPort = freePort();
         int bookingPort = freePort();
 
+        // The S25 rate limits stay on (Redis is up), raised so that ~25 logins from 127.0.0.1 and many
+        // bookings per user fit: these scenarios test faults, not limits (RateLimitIntegrationTest does).
         rewards = new ServiceProcess("rewards", rewardsJar, rewardsPort,
-                with(common, "DB_URL", pg + "rewards_db"), List.of(), logs);
+                with(common, "DB_URL", pg + "rewards_db"), List.of(
+                        "--rewards.ratelimit.login.burst=1000", "--rewards.ratelimit.login.per-minute=6000",
+                        "--rewards.ratelimit.register.burst=1000", "--rewards.ratelimit.register.per-minute=6000"), logs);
         payment = new ServiceProcess("payment", paymentJar, paymentPort,
                 with(with(common, "DB_URL", pg + "payment_db"), "PAYMENT_API_KEY", PAYMENT_API_KEY), List.of(), logs);
         Map<String, String> bookingEnv = with(common, "DB_URL", pg + "booking_db");
@@ -97,7 +101,10 @@ public final class Stack {
                 "--booking.saga.backoff-cap=2s",
                 "--booking.saga.attempts-before-compensating=10",
                 "--booking.saga.run-interval=250ms",
-                "--booking.hold.sweep-interval=1s"), logs);
+                "--booking.hold.sweep-interval=1s",
+                "--booking.ratelimit.create-booking.burst=1000", "--booking.ratelimit.create-booking.per-minute=6000",
+                "--booking.ratelimit.search.burst=1000", "--booking.ratelimit.search.per-minute=6000",
+                "--booking.ratelimit.api.burst=1000", "--booking.ratelimit.api.per-minute=6000"), logs);
 
         rewardsDb = new Db(pg + "rewards_db", postgres.getUsername(), postgres.getPassword());
         bookingDb = new Db(pg + "booking_db", postgres.getUsername(), postgres.getPassword());

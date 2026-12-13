@@ -94,5 +94,17 @@ services:
     ports:
       - "3000:3000"
 
+  # S25 edge (make edge-up): Nginx on :8080 in front of rewards and booking running on the host.
+  edge:
+    image: nginx:1.27-alpine
+    container_name: tr-edge
+    profiles: ["edge"]
+    volumes:
+      - ./ops/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8080:8080"
+
 volumes:
   pgdata:

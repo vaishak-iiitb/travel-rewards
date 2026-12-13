@@ -62,6 +62,9 @@ After the ticket is issued the saga never undoes it. If rewards or payment is do
 | 422 | `COINS_EXCEED_FARE` | coins worth more than the total |
 | 422 | `CARD_TOKEN_REQUIRED` / `INVALID_CARD_TOKEN` / `PAN_NOT_ACCEPTED` | cash part with no token, a malformed token, or a card number |
 | 422 | `VALIDATION_FAILED` | field errors, listed under `fields` (snake_case names) |
+| 429 | `RATE_LIMITED` | more than 10 bookings in a burst per user, refilling at 10/min (S25). `Retry-After` gives seconds. Checked before idempotency, so a retry must also wait |
+
+**Rate limits (S25, ADR-22).** Per user: create-booking has a burst of 10 and refills at 10/min; the rest of `/api/**` has a burst of 120 and refills at 1200/min. Search is limited per client IP: a burst of 60, refilling at 600/min. A limited request gets 429 `RATE_LIMITED` with `Retry-After` (seconds) and `X-RateLimit-Remaining`. If Redis is down, every booking rule fails open and requests go through.
 
 **The coin pre-check** asks rewards `GET /api/wallet`, forwarding the user's own token, with a 500 ms connect and 1.5 s read timeout. If rewards does not answer, the booking is accepted anyway, and the saga's coin reservation enforces the balance. A replay skips the pre-check. Details are in [docs/notes/api-idempotency.md](../notes/api-idempotency.md).
 

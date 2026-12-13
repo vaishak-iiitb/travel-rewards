@@ -15,6 +15,7 @@ Everything here is simulated: card transactions come from the spend simulator, a
 | Auth | `Authorization: Bearer <jwt>`. User tokens (RS256, 15 min, scope `user`) are for `/api/**`. Service tokens (signed with the service key, scope `rewards:reserve`) are for `/internal/**`. Neither kind is accepted on the other's routes. |
 | Errors | RFC 7807 `application/problem+json`: `type`, `title`, `status`, `detail`, `error_code`. Validation errors add `fields` (`{field: message}`). |
 | Pagination | Keyset cursors: send the opaque `next_cursor` back as `?cursor=`. `limit` is 1-100 (default 20). Treat a cursor as opaque text; never build one yourself. |
+| Rate limits (S25) | Login: a burst of 10 per client IP, refilling at 10/min. Register: a burst of 5 per IP, refilling at 5/min. The rest of `/api/**`: a burst of 120 per user, refilling at 1200/min. `/internal/**` is not limited. A limited request gets 429 `RATE_LIMITED` with `Retry-After` (seconds). Login and register **fail closed**: with Redis down they answer 503 `RATE_LIMITER_UNAVAILABLE` (`Retry-After: 1`). Other routes fail open. See ADR-22. |
 | Idempotency | Every `POST /internal/**` needs an `Idempotency-Key` header (1-255 printable ASCII). See below. |
 
 ## Auth (S12)
@@ -97,4 +98,6 @@ These routes take service tokens only, with scope `rewards:reserve`. A user toke
 | 404 | `NOT_FOUND` | The resource is missing or not yours |
 | 409 | `EMAIL_TAKEN`, `INSUFFICIENT_BALANCE`, `BOOKING_REF_CONFLICT`, `BOOKING_REF_RELEASED`, `RESERVATION_NOT_COMMITTABLE`, `RESERVATION_NOT_RELEASABLE`, `RESERVATION_EXPIRED`, `IDEMPOTENCY_KEY_IN_PROGRESS` | The request conflicts with the current state |
 | 422 | `VALIDATION_FAILED` (with `fields`), `IDEMPOTENCY_KEY_REUSED` | The request is well formed but invalid |
+| 429 | `RATE_LIMITED` | Too many requests for this rule and key. Wait `Retry-After` seconds. |
 | 500 | `INTERNAL_ERROR` | A bug. It is logged, and the detail is generic. |
+| 503 | `RATE_LIMITER_UNAVAILABLE` | Login or register while the limiter's Redis is down (fail closed) |

@@ -40,6 +40,8 @@ make simulate ARGS="--count=500 --duplicate-pct=0.1 --seed=42"
 make replay-dlq
 make keys          # RSA key pairs into ops/keys (gitignored); services read AUTH_KEYS_DIR
 make obs-up        # Prometheus :9090 + Grafana :3000 scraping services on the host (SPRING_PROFILES_ACTIVE=json-logs for JSON logs)
+make edge-up       # Nginx edge :8080 -> rewards/booking on the host (nginx -t first); start services with SERVER_FORWARD_HEADERS_STRATEGY=native
+mvn -Powasp verify -DskipTests   # OWASP dependency-check (downloads the NVD db; set NVD_API_KEY); CI: dependency-scan.yml
 make e2e           # builds, then runs e2e-tests (profile e2e): the 3 jars as processes + fault injection, ~3-4 min
 ./scripts/demo-rewards.sh        # end-to-end API demo (service running with AUTH_KEYS_DIR=ops/keys)
 ./scripts/service-token.sh       # a 5-min booking-service token for /internal/** calls
@@ -77,3 +79,5 @@ Each service has its own database in one Postgres instance (`ops/postgres/init.s
 - Concurrency tests: above ~80 concurrent transactions, use HikariDataSource (max pool <= 50). The `CyclicBarrier` party count must equal the pool size.
 - Static Kafka containers share topics between tests. Assert that "my messages are present", not exact counts.
 - Don't add new third-party dependencies without a reason.
+- `ArchitectureTest` in each module (ArchUnit core, plain `@Test`s; the ArchUnit JUnit engine runs nothing under Boot 3.5) enforces: no `Instant.now()`/`Clock.systemUTC()`/`Ids.newId()` etc., no `@Autowired` fields, no JPA, pure `*Transitions`, no other-service packages, no package cycles.
+- Rate limits (`<service>.ratelimit.*`, ADR-22) are on by default and off in the services' test yml; tests that need them set `<service>.ratelimit.enabled=true`. Login/register fail closed when Redis is down.

@@ -35,7 +35,20 @@
     <springdoc.version>2.8.9</springdoc.version>
     <resilience4j.version>2.3.0</resilience4j.version>
     <wiremock.version>3.13.1</wiremock.version>
+    <!-- S25: architecture rules as tests (not in the Boot BOM) -->
+    <archunit.version>1.4.1</archunit.version>
+    <dependency-check.version>13.0.0</dependency-check.version>
   </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>com.tngtech.archunit</groupId>
+        <artifactId>archunit</artifactId>
+        <version>${archunit.version}</version>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
 
   <profiles>
     <!-- S23: the end-to-end suite runs the three built service jars as processes (make e2e).
@@ -45,6 +58,42 @@
       <modules>
         <module>e2e-tests</module>
       </modules>
+    </profile>
+    <!-- S25: OWASP dependency-check (known CVEs in third-party jars). Not in the default build: the
+         first run downloads the NVD database (slow without an API key). CI runs it weekly and on demand
+         (.github/workflows/dependency-scan.yml); locally: mvn -Powasp verify -DskipTests -DnvdApiKey=... -->
+    <profile>
+      <id>owasp</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.owasp</groupId>
+            <artifactId>dependency-check-maven</artifactId>
+            <version>${dependency-check.version}</version>
+            <inherited>false</inherited>
+            <configuration>
+              <!-- fail on High/Critical; triaged false positives go in ops/owasp-suppressions.xml with a reason -->
+              <failBuildOnCVSS>7</failBuildOnCVSS>
+              <skipTestScope>true</skipTestScope>
+              <suppressionFiles>
+                <suppressionFile>${maven.multiModuleProjectDirectory}/ops/owasp-suppressions.xml</suppressionFile>
+              </suppressionFiles>
+              <formats>
+                <format>HTML</format>
+                <format>JSON</format>
+              </formats>
+              <nvdApiKeyEnvironmentVariable>NVD_API_KEY</nvdApiKeyEnvironmentVariable>
+            </configuration>
+            <executions>
+              <execution>
+                <goals>
+                  <goal>aggregate</goal>
+                </goals>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
     </profile>
   </profiles>
 </project>

@@ -3,3 +3,6 @@ auth:
   dev-generate-keys: true      # ephemeral in-memory keys; no key files in tests
   keys-dir: target/no-keys-in-tests
   bcrypt-strength: 4           # fast hashing in tests only; production uses 12
+rewards:
+  ratelimit:
+    enabled: false             # on in its own test only; other tests log in many times from 127.0.0.1

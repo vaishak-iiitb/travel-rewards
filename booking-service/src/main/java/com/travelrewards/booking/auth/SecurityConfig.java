@@ -12,6 +12,9 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
+import org.springframework.security.web.header.writers.StaticHeadersWriter;
 
 /**
  * One chain: flight search, health and API docs are public; everything else needs a user access
@@ -55,6 +58,11 @@ public class SecurityConfig {
                             .accessDeniedHandler(problems.accessDenied()))
                     .exceptionHandling(e -> e.authenticationEntryPoint(problems.entryPoint())
                             .accessDeniedHandler(problems.accessDenied()))
+                    .headers(h -> h // S25: API responses are data, never pages: no framing, no referrer, no active content
+                            .referrerPolicy(r -> r.policy(ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER))
+                            .addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(
+                                    req -> req.getRequestURI().startsWith("/api/") || req.getRequestURI().startsWith("/internal/"),
+                                    new StaticHeadersWriter("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"))))
                     .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                     .csrf(c -> c.disable());
             return http.build();

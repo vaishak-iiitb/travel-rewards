@@ -1,4 +1,4 @@
-.PHONY: up down reset logs ps build test verify verify-env simulate replay-dlq keys e2e obs-up obs-down
+.PHONY: up down reset logs ps build test verify verify-env simulate replay-dlq keys e2e obs-up obs-down edge-up edge-down
 	
 up: ## start Postgres, Redis, Kafka, Kafka UI
 	docker compose up -d --wait
@@ -48,3 +48,11 @@ obs-up: ## Prometheus :9090 + Grafana :3000 (dashboards in folder "Travel Reward
 
 obs-down:
 	docker compose --profile obs stop prometheus grafana
+
+edge-up: ## Nginx edge on :8080 -> rewards :8081 / booking :8082 on the host (config checked with nginx -t first)
+	docker run --rm --add-host host.docker.internal:host-gateway -v $(CURDIR)/ops/nginx/nginx.conf:/etc/nginx/nginx.conf:ro nginx:1.27-alpine nginx -t -q
+	docker compose --profile edge up -d edge
+	@echo "Edge http://localhost:8080 (start services with SERVER_FORWARD_HEADERS_STRATEGY=native)"
+
+edge-down:
+	docker compose --profile edge stop edge
