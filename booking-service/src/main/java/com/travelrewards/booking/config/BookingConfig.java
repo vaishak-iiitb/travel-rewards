@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import com.travelrewards.booking.bookings.BookingService;
 import com.travelrewards.booking.auth.ServiceTokenKeys;
-import com.travelrewards.booking.cache.SearchCache;
+import com.travelrewards.booking.flights.SearchCache;
 import com.travelrewards.booking.clients.HttpPaymentClient;
 import com.travelrewards.booking.clients.HttpRewardsClient;
 import com.travelrewards.booking.clients.PaymentClient;

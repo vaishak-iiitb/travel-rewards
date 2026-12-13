@@ -1,8 +1,8 @@
-package com.travelrewards.booking.cache;
+package com.travelrewards.booking.flights;
 
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.travelrewards.booking.flights.FlightSearchRepository.FareRow;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
 import java.util.List;

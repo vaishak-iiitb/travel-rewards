@@ -119,7 +119,8 @@ flights/ FareTemplate.DEFAULT (ECONOMY Q30 x1.0 / M40 x1.4 / Y50 x2.0, PREMIUM_E
          FlightSearchService.search(Query(origin, destination, date, cabin, passengers, Sort{PRICE,DEPARTURE,DURATION}, page, size)) -> Results(items: FlightOffer[fares: FareOption], page, size, total_results)
            cache-aside key search:v1:{o}:{d}:{date}:{cabin}; ttl 45s +/- 15s jitter; SingleFlight per key; pax/departed/sort/page applied after cache
          FlightSearchController GET /api/flights/search (public): 422 SAME_ORIGIN_AND_DESTINATION / INVALID_CABIN / INVALID_SORT / DATE_OUT_OF_RANGE / VALIDATION_FAILED
-cache/   SingleFlight<T>.run(key, loader); SearchCache (StringRedisTemplate, fail-open, metric booking.search.cache{result=hit|miss|error})
+cache/   SingleFlight<T>.run(key, loader)
+flights/ SearchCache (moved from cache/ in S25 to break a cache<->flights package cycle; StringRedisTemplate, fail-open, metric booking.search.cache{result=hit|miss|error})
 inventory/ (S16) HoldStatus {ACTIVE, CONFIRMED, RELEASED, EXPIRED}; Hold(id, fareBucketId, bookingId, quantity, status, expiresAt, hardExpiresAt)
          FareBucketRepository.tryReserve(bucket, n) -> OptionalInt (conditional UPDATE ... WHERE seats_available >= n RETURNING) / restore / seatsAvailable
          HoldRepository: tryInsert (ON CONFLICT booking_id DO NOTHING), confirm(id, now) (ACTIVE and expires_at > now), endActive(id, target) RETURNING, extend (LEAST hard cap), expireDue(now, limit) (SKIP LOCKED)

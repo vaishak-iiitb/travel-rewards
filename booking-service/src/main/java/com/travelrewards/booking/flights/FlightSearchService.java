@@ -1,6 +1,5 @@
 package com.travelrewards.booking.flights;
 
-import com.travelrewards.booking.cache.SearchCache;
 import com.travelrewards.booking.cache.SingleFlight;
 import com.travelrewards.booking.flights.FlightSearchRepository.FareRow;
 import java.time.Clock;
