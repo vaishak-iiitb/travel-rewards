@@ -47,6 +47,12 @@ public class HoldRepository {
                 .param("id", id).param("now", Timestamp.from(now)).update() == 1;
     }
 
+    /** CONFIRMED -> CANCELLED (S27), returning the hold so its seats go back in the same transaction. Empty if not CONFIRMED. */
+    public Optional<Hold> cancelConfirmed(UUID id) {
+        return jdbc.sql("UPDATE holds SET status = 'CANCELLED' WHERE id = :id AND status = 'CONFIRMED' RETURNING " + COLUMNS)
+                .param("id", id).query(this::map).optional();
+    }
+
     /**
      * ACTIVE -> {@code target} (RELEASED or EXPIRED), returning the hold so the caller can restore
      * its seats in the same transaction. Empty if it was not ACTIVE: someone else already decided.

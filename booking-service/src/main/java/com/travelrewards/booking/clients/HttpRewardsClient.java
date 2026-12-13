@@ -35,6 +35,12 @@ public class HttpRewardsClient implements RewardsClient {
                 ResilientHttp.headers(tokens.token(), idempotencyKey), j -> new Release(j.path("outcome").asText()));
     }
 
+    @Override
+    public RemoteResult<Refund> refundByBookingRef(String bookingRef, String idempotencyKey) {
+        return http.post("refund", "/internal/reservations/refund-by-booking-ref", Map.of("booking_ref", bookingRef),
+                ResilientHttp.headers(tokens.token(), idempotencyKey), j -> new Refund(j.path("outcome").asText()));
+    }
+
     private static Reservation reservation(JsonNode j) {
         return new Reservation(UUID.fromString(j.path("reservation_id").asText()), j.path("status").asText(),
                 j.path("amount").asLong());

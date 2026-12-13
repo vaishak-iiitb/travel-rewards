@@ -129,6 +129,25 @@ public final class Api {
         return post(stack.booking.baseUrl() + "/api/bookings", u.token, key, body.toString());
     }
 
+    /** POST /api/bookings/{id}/cancel (S27); no Idempotency-Key: it is idempotent by state. */
+    public Response cancel(User u, UUID id) {
+        return post(stack.booking.baseUrl() + "/api/bookings/" + id + "/cancel", u.token, null, "");
+    }
+
+    /** Polls the booking until its status is {@code status}. */
+    public JsonNode awaitStatus(User u, UUID id, String status, Duration timeout) {
+        JsonNode[] last = new JsonNode[1];
+        Wait.until("booking " + id + " to be " + status, timeout, () -> {
+            try {
+                last[0] = booking(u, id);
+            } catch (RuntimeException booksDown) {
+                return false; // booking-service restarting
+            }
+            return status.equals(last[0].path("status").asText());
+        });
+        return last[0];
+    }
+
     public JsonNode booking(User u, UUID id) {
         return check(get(stack.booking.baseUrl() + "/api/bookings/" + id, u.token), 200).body;
     }

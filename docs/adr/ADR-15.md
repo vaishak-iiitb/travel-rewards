@@ -18,3 +18,6 @@
 **When the alternative wins:** choreography suits short, mostly linear flows owned by different teams, where no single service should know the whole process. A workflow engine wins once there are many long-running flows with timers, versioning and human steps.
 
 See docs/notes/saga-theory.md.
+
+**Addendum (S27): cancellation of a confirmed booking.** A fourth step kind, `CANCEL`, has three steps: refund payment, refund coins, release seats. These steps run only when a CONFIRMED booking is cancelled, and each is retried until it succeeds. The booking's own saga row is reopened out of CONFIRMED into `CANCELLING_*` states and ends `CANCELLED`. No second saga is created. `SagaTransitions.cancel(CONFIRMED)` is the only legal way out of CONFIRMED. Details and trade-offs: docs/notes/cancellation.md.
+

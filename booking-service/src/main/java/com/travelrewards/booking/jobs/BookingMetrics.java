@@ -32,7 +32,7 @@ public class BookingMetrics {
                 .description("unfinished sagas whose booking is older than booking.saga.stuck-after; alert when > 0")
                 .register(meters);
         Gauge.builder("booking.saga.in_flight", () -> jdbc.sql(
-                        "SELECT COUNT(*) FROM saga_instances WHERE state NOT IN ('CONFIRMED', 'COMPENSATED')").query(Long.class).single())
+                        "SELECT COUNT(*) FROM saga_instances WHERE state NOT IN ('CONFIRMED', 'COMPENSATED', 'CANCELLED')").query(Long.class).single())
                 .description("unfinished sagas").register(meters);
         Gauge.builder("booking.outbox.unpublished", () -> jdbc.sql("SELECT COUNT(*) FROM outbox WHERE published_at IS NULL")
                         .query(Long.class).single())

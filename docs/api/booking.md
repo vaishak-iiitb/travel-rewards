@@ -71,9 +71,24 @@ After the ticket is issued the saga never undoes it. If rewards or payment is do
 
 **The coin pre-check** asks rewards `GET /api/wallet`, forwarding the user's own token, with a 500 ms connect and 1.5 s read timeout. If rewards does not answer, the booking is accepted anyway, and the saga's coin reservation enforces the balance. A replay skips the pre-check. Details are in [docs/notes/api-idempotency.md](../notes/api-idempotency.md).
 
+## POST /api/bookings/{id}/cancel
+
+Cancels a `CONFIRMED` booking (S27). There is no body and no Idempotency-Key, because the call is idempotent by state. The answer is **202** with the booking, now `CANCELLING`. The saga then works through three steps, each retried until it succeeds:
+1. It refunds the card payment in full.
+2. It gives the coins back, into the lots they came from, with their original expiry.
+3. It puts the seats back on sale.
+
+The booking then becomes `CANCELLED`, and `booking.cancelled` is published on `booking.events.v1`. Cancelling a booking that is already `CANCELLING` or `CANCELLED` returns 202 with its current state. The policy is simulated and simple: a full refund at any time before departure, with no fees and no partial cancellation. See [docs/notes/cancellation.md](../notes/cancellation.md).
+
+| Status | error_code | When |
+|---|---|---|
+| 404 | `BOOKING_NOT_FOUND` | no such booking for this user |
+| 409 | `BOOKING_NOT_CANCELLABLE` | still `PENDING`, or `FAILED` |
+| 409 | `BOOKING_DEPARTED` | the flight has departed |
+
 ## GET /api/bookings/{id}
 
-Returns the booking with its passengers, the saga's state and the `timeline` (the saga step log, oldest first: `step`, `direction` FORWARD/COMPENSATE, `outcome`, `detail`, `at`). Only the owner can read it. Anyone else gets **404** `BOOKING_NOT_FOUND`, so the response does not reveal whether the booking exists.
+Returns the booking with its passengers, the saga's state and the `timeline` (the saga step log, oldest first: `step`, `direction` FORWARD/COMPENSATE/CANCEL, `outcome`, `detail`, `at`). Only the owner can read it. Anyone else gets **404** `BOOKING_NOT_FOUND`, so the response does not reveal whether the booking exists.
 
 ## GET /api/bookings?limit=20&cursor=...
 

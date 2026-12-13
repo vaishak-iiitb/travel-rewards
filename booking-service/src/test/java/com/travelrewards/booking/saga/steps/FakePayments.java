@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 final class FakePayments implements PaymentClient {
 
-    /** ref -> AUTHORIZED / DECLINED / CAPTURED / VOIDED */
+    /** ref -> AUTHORIZED / DECLINED / CAPTURED / VOIDED / REFUNDED */
     final Map<String, String> payments = new ConcurrentHashMap<>();
     final Set<String> tombstones = ConcurrentHashMap.newKeySet();
     final List<String> calls = Collections.synchronizedList(new ArrayList<>());
@@ -73,6 +73,28 @@ final class FakePayments implements PaymentClient {
             }
         }
         return new RemoteResult.Ok<>(new Payment(paymentId, "CAPTURED", null));
+    }
+
+    final AtomicInteger refundEffects = new AtomicInteger();
+
+    @Override
+    public synchronized RemoteResult<Payment> refund(UUID paymentId, String key) {
+        String ref = payments.keySet().stream().filter(r -> idOf(r).equals(paymentId)).findFirst().orElse(null);
+        calls.add("refund " + ref);
+        if (ref == null) {
+            return new RemoteResult.Rejected<>(404, "PAYMENT_NOT_FOUND", "unknown");
+        }
+        switch (payments.get(ref)) {
+            case "CAPTURED" -> {
+                payments.put(ref, "REFUNDED");
+                refundEffects.incrementAndGet();
+            }
+            case "REFUNDED" -> { }
+            default -> {
+                return new RemoteResult.Rejected<>(409, "PAYMENT_NOT_REFUNDABLE", payments.get(ref));
+            }
+        }
+        return new RemoteResult.Ok<>(new Payment(paymentId, "REFUNDED", null));
     }
 
     @Override

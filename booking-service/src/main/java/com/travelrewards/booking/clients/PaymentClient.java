@@ -2,7 +2,7 @@ package com.travelrewards.booking.clients;
 
 import java.util.UUID;
 
-/** Port to the payment simulator (authorize / capture / void-by-reference). merchant_ref is the booking id. */
+/** Port to the payment simulator (authorize / capture / void-by-reference / refund). merchant_ref is the booking id. */
 public interface PaymentClient {
 
     /** status AUTHORIZED, CAPTURED or DECLINED (with declineCode). */
@@ -17,6 +17,9 @@ public interface PaymentClient {
     RemoteResult<Payment> capture(UUID paymentId, String idempotencyKey);
 
     RemoteResult<Voided> voidByReference(String merchantRef, String idempotencyKey);
+
+    /** S27 cancellation: full refund of a CAPTURED payment (status REFUNDED; a replay returns it unchanged). */
+    RemoteResult<Payment> refund(UUID paymentId, String idempotencyKey);
 
     /** The payment for this merchant_ref (status AUTHORIZED, CAPTURED, VOIDED, REFUNDED or DECLINED), or empty if none exists. */
     RemoteResult<java.util.Optional<Payment>> findByReference(String merchantRef);

@@ -67,14 +67,14 @@ More targets: `make e2e` (fault-injection suite, about 3-4 min), `make obs-up` (
 
 ## Results (measured; see the caveats)
 Measured on 2026-12-13 on an Apple M1 laptop with 8 GiB RAM. Services, databases, Kafka and the k6 load generator all ran on the same machine, which was swapping. Details, commands and caveats: [docs/benchmarks.md](docs/benchmarks.md).
-- **Tests:** `mvn -B verify` runs 509 tests. The e2e suite (19 scenarios with `kill -9`, SIGSTOP, payment chaos and a paused Kafka) passes, and a cross-database invariant check follows each scenario.
+- **Tests:** `mvn -B verify` runs 560 tests (2026-12-14). The e2e suite (21 scenarios with `kill -9`, SIGSTOP, payment chaos and a paused Kafka) passes, and a cross-database invariant check follows each scenario.
 - **Search:** p95 2.5-3 ms up to 2,000 req/s. With the cache on, booking_db committed 765 transactions in a minute at 1,000 req/s; with it off, 59,792. Postgres CPU went from 14% to 1%.
 - **Bookings:** up to 40 bookings/s, accept p95 31 ms and saga p95 178 ms (server-side). The saga path saturates between 40 and 60/s on this machine; past saturation, throughput degrades (see limitations).
 - **Card events:** one rewards instance consumed 10,000 events in 30.5 s (328 events/s).
 - **After about 24k bookings, many past saturation:** every confirmed booking had exactly one captured payment, and every coin booking a committed reservation. No orphan holds; the seat counters were exact on all 5,275 fare buckets.
 
 ## Non-goals
-Real payments, cards, airlines or GDS. Multi-currency. A UI: the Flutter client was planned (ADR-27) but not built. Cancellation and refund of a confirmed booking (S27 stretch). Multi-region, Kubernetes and real TLS (local Docker Compose only, ADR-31).
+Real payments, cards, airlines or GDS. Multi-currency. A UI: the Flutter client was planned (ADR-27) but not built. Fare rules on cancellation: a confirmed booking can be cancelled for a full refund until departure (S27, docs/notes/cancellation.md), with no fees or partial cancellation. Multi-region, Kubernetes and real TLS (local Docker Compose only, ADR-31).
 
 ## Known limitations
 - **Saga throughput past saturation:**

@@ -16,4 +16,10 @@ public interface RewardsClient {
     RemoteResult<Reservation> commit(UUID reservationId, String idempotencyKey);
 
     RemoteResult<Release> releaseByBookingRef(String bookingRef, String idempotencyKey);
+
+    /** outcome: REFUNDED or ALREADY_REFUNDED (both mean "the coins are back"). */
+    record Refund(String outcome) {}
+
+    /** S27 cancellation: give back the coins of the booking's COMMITTED reservation. */
+    RemoteResult<Refund> refundByBookingRef(String bookingRef, String idempotencyKey);
 }

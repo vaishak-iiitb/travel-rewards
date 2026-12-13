@@ -23,6 +23,15 @@ public final class SagaTransitions {
             throw illegal(state, event);
         }
         BookingStep step = state.step().orElseThrow();
+        if (state.direction() == SagaState.Direction.CANCEL) {
+            if (event != Event.DONE) {
+                throw illegal(state, event); // cancellation steps are retried until they succeed
+            }
+            int i = BookingStep.cancellation().indexOf(step);
+            return i + 1 < BookingStep.cancellation().size()
+                    ? SagaState.cancelling(BookingStep.cancellation().get(i + 1))
+                    : SagaState.CANCELLED;
+        }
         if (state.direction() == SagaState.Direction.COMPENSATE) {
             if (event != Event.DONE) {
                 throw illegal(state, event); // compensations are retried until they succeed
@@ -30,8 +39,8 @@ public final class SagaTransitions {
             return compensateFrom(step.ordinal() - 1);
         }
         return switch (event) {
-            case DONE -> step.ordinal() + 1 < BookingStep.values().length
-                    ? SagaState.runningForward(BookingStep.values()[step.ordinal() + 1])
+            case DONE -> step.ordinal() + 1 < BookingStep.forward().size()
+                    ? SagaState.runningForward(BookingStep.forward().get(step.ordinal() + 1))
                     : SagaState.CONFIRMED;
             case FAILED -> {
                 if (step.kind() == StepKind.RETRIABLE) {
@@ -46,6 +55,17 @@ public final class SagaTransitions {
                 yield compensateFrom(step.ordinal()); // it may have happened: undo it too
             }
         };
+    }
+
+    /**
+     * The user cancels a confirmed booking (S27): the saga re-opens into its first cancellation step.
+     * Only CONFIRMED can be cancelled; a booking still in flight or already failed cannot.
+     */
+    public static SagaState cancel(SagaState state) {
+        if (state != SagaState.CONFIRMED) {
+            throw new IllegalStateException("Only a CONFIRMED saga can be cancelled, not " + state);
+        }
+        return SagaState.cancelling(BookingStep.cancellation().getFirst());
     }
 
     /** The compensating state for the latest compensable step at or before {@code index}, else COMPENSATED. */

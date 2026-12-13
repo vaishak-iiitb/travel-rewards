@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 final class FakeRewards implements RewardsClient {
 
     final Map<UUID, Long> balance = new ConcurrentHashMap<>();
-    /** ref -> RESERVED / RELEASED / COMMITTED / EXPIRED */
+    /** ref -> RESERVED / RELEASED / COMMITTED / EXPIRED / REFUNDED */
     final Map<String, String> reservations = new ConcurrentHashMap<>();
     final Set<String> tombstones = ConcurrentHashMap.newKeySet();
     final List<String> calls = Collections.synchronizedList(new ArrayList<>());
@@ -75,6 +75,26 @@ final class FakeRewards implements RewardsClient {
             }
         }
         return new RemoteResult.Ok<>(new Reservation(reservationId, "COMMITTED", 0));
+    }
+
+    final AtomicInteger refundEffects = new AtomicInteger();
+
+    @Override
+    public synchronized RemoteResult<Refund> refundByBookingRef(String ref, String key) {
+        calls.add("refund " + ref);
+        String state = reservations.get(ref);
+        if (state == null) {
+            return new RemoteResult.Rejected<>(404, "RESERVATION_NOT_FOUND", "unknown");
+        }
+        return switch (state) {
+            case "COMMITTED" -> {
+                reservations.put(ref, "REFUNDED");
+                refundEffects.incrementAndGet();
+                yield new RemoteResult.Ok<>(new Refund("REFUNDED"));
+            }
+            case "REFUNDED" -> new RemoteResult.Ok<>(new Refund("ALREADY_REFUNDED"));
+            default -> new RemoteResult.Rejected<>(409, "RESERVATION_NOT_REFUNDABLE", state);
+        };
     }
 
     @Override

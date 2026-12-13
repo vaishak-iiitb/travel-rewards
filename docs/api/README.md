@@ -5,7 +5,7 @@ All APIs are JSON over HTTP with snake_case fields. Money is integer paise; 1 co
 | Service | Reference | Public (user JWT or none) | Internal |
 |---|---|---|---|
 | rewards-service :8081 | [rewards.md](rewards.md) | `POST /api/auth/register`, `/login`, `/refresh`, `/logout`; `GET /api/me`, `/api/users/{id}`, `/api/wallet`, `/api/wallet/lots`, `/api/ledger/statement`, `/api/transactions` | `POST /internal/reservations`, `/{id}/commit`, `/{id}/release`, `/release-by-booking-ref`, `/refund-by-booking-ref`; `GET /internal/reservations/{id}` (service JWT, scope `rewards:reserve`, Idempotency-Key) |
-| booking-service :8082 | [booking-search.md](booking-search.md), [booking.md](booking.md) | `GET /api/flights/search` (no auth); `POST /api/bookings` (Idempotency-Key, 202); `GET /api/bookings/{id}`, `GET /api/bookings` | (none) |
+| booking-service :8082 | [booking-search.md](booking-search.md), [booking.md](booking.md) | `GET /api/flights/search` (no auth); `POST /api/bookings` (Idempotency-Key, 202); `POST /api/bookings/{id}/cancel` (202, S27); `GET /api/bookings/{id}`, `GET /api/bookings` | (none) |
 | payment-simulator :8083 | [payments.md](payments.md) | (none; called by booking-service with an API key) | `POST /payments/authorizations`, `/payments/{id}/capture`, `/{id}/void`, `/void-by-reference`, `/{id}/refund`; `GET /payments/{id}`; `/admin/chaos` |
 
 Cross-cutting:

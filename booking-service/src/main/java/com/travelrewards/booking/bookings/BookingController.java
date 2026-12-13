@@ -43,11 +43,12 @@ public class BookingController {
     private final SagaKickoff kickoff;
     private final boolean kickoffEnabled;
     private final Optional<VelocityRules> velocity;
+    private final BookingCancellation cancellation;
 
     public BookingController(BookingService bookings, IdempotentExecutor idempotent, RewardsWalletClient wallet,
                              ObjectMapper mapper, SagaRepository sagas, SagaKickoff kickoff,
                              @Value("${booking.saga.kickoff-enabled:true}") boolean kickoffEnabled,
-                             Optional<VelocityRules> velocity) {
+                             Optional<VelocityRules> velocity, BookingCancellation cancellation) {
         this.bookings = bookings;
         this.idempotent = idempotent;
         this.wallet = wallet;
@@ -56,6 +57,7 @@ public class BookingController {
         this.kickoff = kickoff;
         this.kickoffEnabled = kickoffEnabled;
         this.velocity = velocity;
+        this.cancellation = cancellation;
     }
 
     /**
@@ -96,6 +98,23 @@ public class BookingController {
         return ResponseEntity.status(response.getStatusCode()).headers(response.getHeaders())
                 .header(HttpHeaders.LOCATION, URI.create("/api/bookings/" + id).toString())
                 .body(response.getBody());
+    }
+
+    /**
+     * 202 Accepted (S27): the booking is CANCELLING and its cancellation saga refunds the payment and
+     * the coins, then puts the seats back; poll GET /api/bookings/{id} until CANCELLED. Idempotent by
+     * state: repeating it returns the current state. 409 BOOKING_NOT_CANCELLABLE (not CONFIRMED),
+     * 409 BOOKING_DEPARTED.
+     */
+    @PostMapping("/api/bookings/{id}/cancel")
+    public ResponseEntity<BookingView> cancel(@PathVariable UUID id) {
+        UUID userId = CurrentUser.id();
+        BookingCancellation.Result r = cancellation.cancel(id, userId);
+        log.info("booking cancel id={} started={}", id, r.started());
+        if (kickoffEnabled && r.started()) {
+            kickoff.start(r.sagaId());
+        }
+        return ResponseEntity.accepted().body(bookings.get(id, userId));
     }
 
     @GetMapping("/api/bookings/{id}")

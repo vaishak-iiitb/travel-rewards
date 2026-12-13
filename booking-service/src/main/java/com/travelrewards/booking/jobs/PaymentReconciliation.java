@@ -23,6 +23,7 @@ import java.util.UUID;
  *   <li>CONFIRMED needs a CAPTURED payment;</li>
  *   <li>FAILED needs no live money: no payment, or DECLINED, VOIDED or REFUNDED. An AUTHORIZED or
  *       CAPTURED payment behind a FAILED booking is an orphan (invariant 5).</li>
+ *   <li>CANCELLED (S27) needs a REFUNDED payment. A CANCELLING booking is still refunding: skipped.</li>
  * </ul>
  * It never repairs anything: like the rewards reconciliation, an automatic "fix" could pick the wrong
  * side and destroy the evidence. Mismatches are logged and counted; bookings the gateway could not be
@@ -55,7 +56,7 @@ public class PaymentReconciliation {
         record Ended(UUID id, String status) {}
         List<Ended> ended = jdbc.sql("""
                         SELECT id, status FROM bookings
-                        WHERE status IN ('CONFIRMED', 'FAILED') AND cash_paise > 0
+                        WHERE status IN ('CONFIRMED', 'FAILED', 'CANCELLED') AND cash_paise > 0
                           AND updated_at >= :from AND updated_at < :to
                         ORDER BY updated_at, id LIMIT :limit""")
                 .param("from", Timestamp.from(now.minus(lookback)))
@@ -88,6 +89,7 @@ public class PaymentReconciliation {
     static boolean agrees(String bookingStatus, String paymentStatus) {
         return switch (bookingStatus) {
             case "CONFIRMED" -> "CAPTURED".equals(paymentStatus);
+            case "CANCELLED" -> "REFUNDED".equals(paymentStatus);
             case "FAILED" -> switch (paymentStatus) {
                 case "NONE", "DECLINED", "VOIDED", "REFUNDED" -> true;
                 default -> false;

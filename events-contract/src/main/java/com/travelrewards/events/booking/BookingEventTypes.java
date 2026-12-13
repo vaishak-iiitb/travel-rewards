@@ -7,6 +7,8 @@ public final class BookingEventTypes {
     public static final String BOOKING_CONFIRMED = "booking.confirmed";
     /** The saga reached COMPENSATED: nothing is held, reserved or authorized for this booking. */
     public static final String BOOKING_FAILED = "booking.failed";
+    /** A confirmed booking was cancelled (S27): seats back, coins and cash refunded. Follows its booking.confirmed. */
+    public static final String BOOKING_CANCELLED = "booking.cancelled";
 
     private BookingEventTypes() {}
 }

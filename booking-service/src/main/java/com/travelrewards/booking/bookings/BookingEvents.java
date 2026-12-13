@@ -9,6 +9,7 @@ import com.travelrewards.commons.outbox.OutboxRecord;
 import com.travelrewards.commons.outbox.OutboxRepository;
 import com.travelrewards.events.EventEnvelope;
 import com.travelrewards.events.EventJsonMapper;
+import com.travelrewards.events.booking.BookingCancelledPayload;
 import com.travelrewards.events.booking.BookingConfirmedPayload;
 import com.travelrewards.events.booking.BookingEventTypes;
 import com.travelrewards.events.booking.BookingFailedPayload;
@@ -20,8 +21,9 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 
 /**
  * Writes BookingConfirmed / BookingFailed to the outbox in the transaction that finishes the booking
- * (ADR-13). The orchestrator calls this only when that transaction moved the booking out of PENDING,
- * so there is one event per booking. Kafka delivery is still at-least-once (the publisher may resend
+ * (ADR-13), and BookingCancelled in the one that finishes a cancellation (S27). The orchestrator calls
+ * this only when that transaction moved the booking out of PENDING (or CANCELLING), so there is one
+ * outcome event per booking, plus one cancellation event if it was cancelled. Kafka delivery is still at-least-once (the publisher may resend
  * after a crash): consumers dedupe by event_id, which gives an exactly-once effect, not delivery.
  */
 public class BookingEvents implements SagaFinishListener {
@@ -53,6 +55,9 @@ public class BookingEvents implements SagaFinishListener {
         } else if (terminal == SagaState.COMPENSATED) {
             append(bookingId, BookingEventTypes.BOOKING_FAILED, saga.id(), at,
                     new BookingFailedPayload(bookingId, b.userId, b.failureReason, at));
+        } else if (terminal == SagaState.CANCELLED) {
+            append(bookingId, BookingEventTypes.BOOKING_CANCELLED, saga.id(), at,
+                    new BookingCancelledPayload(bookingId, b.userId, b.pnr, b.coinsUsed, b.cashPaise, at));
         }
     }
 

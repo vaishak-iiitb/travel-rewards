@@ -48,7 +48,7 @@ public class SagaRepository {
         return jdbc.sql("""
                 UPDATE saga_instances SET version = version + 1, next_retry_at = :lease, updated_at = :now
                 WHERE id = :id AND version = :version AND next_retry_at <= :now
-                  AND state NOT IN ('CONFIRMED', 'COMPENSATED')""")
+                  AND state NOT IN ('CONFIRMED', 'COMPENSATED', 'CANCELLED')""")
                 .param("id", sagaId).param("version", version).param("now", Timestamp.from(now))
                 .param("lease", Timestamp.from(leaseUntil)).update() == 1;
     }
@@ -84,6 +84,26 @@ public class SagaRepository {
                 .param("now", Timestamp.from(now)).update() == 1;
     }
 
+    /** The cancellation saga finished: CANCELLING -> CANCELLED. False if the booking was not CANCELLING. */
+    public boolean finishCancellation(UUID bookingId, Instant now) {
+        return jdbc.sql("""
+                UPDATE bookings SET status = 'CANCELLED', updated_at = :now
+                WHERE id = :id AND status = 'CANCELLING'""")
+                .param("id", bookingId).param("now", Timestamp.from(now)).update() == 1;
+    }
+
+    /**
+     * Re-opens a CONFIRMED saga into {@code state} (its first cancellation step), due now. Joins the
+     * caller's transaction, which also moves the booking to CANCELLING. False if it was not CONFIRMED.
+     */
+    public boolean reopenForCancellation(UUID bookingId, SagaState state, Instant now) {
+        return jdbc.sql("""
+                UPDATE saga_instances SET state = :state, attempt = 0, next_retry_at = :now, version = version + 1,
+                       updated_at = :now
+                WHERE booking_id = :b AND state = 'CONFIRMED'""")
+                .param("b", bookingId).param("state", state.name()).param("now", Timestamp.from(now)).update() == 1;
+    }
+
     /**
      * Unfinished sagas whose booking is older than {@code createdBefore}. A healthy saga ends within
      * seconds, and every pre-pivot path ends within the hold's hard cap, so anything left is retrying
@@ -92,7 +112,7 @@ public class SagaRepository {
     public int countStuck(Instant createdBefore) {
         return jdbc.sql("""
                 SELECT COUNT(*)::int FROM saga_instances s JOIN bookings b ON b.id = s.booking_id
-                WHERE s.state NOT IN ('CONFIRMED', 'COMPENSATED') AND b.created_at < :before""")
+                WHERE s.state NOT IN ('CONFIRMED', 'COMPENSATED', 'CANCELLED') AND b.created_at < :before""")
                 .param("before", Timestamp.from(createdBefore)).query(Integer.class).single();
     }
 
@@ -100,7 +120,7 @@ public class SagaRepository {
     public List<UUID> due(Instant now, int limit) {
         return jdbc.sql("""
                 SELECT id FROM saga_instances
-                WHERE state NOT IN ('CONFIRMED', 'COMPENSATED') AND next_retry_at <= :now
+                WHERE state NOT IN ('CONFIRMED', 'COMPENSATED', 'CANCELLED') AND next_retry_at <= :now
                 ORDER BY next_retry_at LIMIT :limit""")
                 .param("now", Timestamp.from(now)).param("limit", limit).query(UUID.class).list();
     }

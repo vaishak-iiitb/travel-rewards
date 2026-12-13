@@ -1,6 +1,7 @@
 package com.travelrewards.booking.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.travelrewards.booking.bookings.BookingCancellation;
 import com.travelrewards.booking.bookings.BookingEvents;
 import com.travelrewards.booking.bookings.BookingRepository;
 import com.travelrewards.booking.saga.SagaBackoff;
@@ -14,6 +15,9 @@ import com.travelrewards.booking.saga.steps.CommitCoinsStep;
 import com.travelrewards.booking.saga.steps.HoldInventoryStep;
 import com.travelrewards.booking.saga.steps.IssueTicketStep;
 import com.travelrewards.booking.saga.steps.PnrGenerator;
+import com.travelrewards.booking.saga.steps.RefundCoinsStep;
+import com.travelrewards.booking.saga.steps.RefundPaymentStep;
+import com.travelrewards.booking.saga.steps.ReleaseSeatsStep;
 import com.travelrewards.booking.saga.steps.ReserveCoinsStep;
 import com.travelrewards.commons.outbox.OutboxRepository;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -113,6 +117,9 @@ public class BookingConfig {
     @Bean BookingService bookingService(BookingRepository repo, ObjectMapper mapper, Clock clock) {
         return new BookingService(repo, mapper, clock);
     }
+    @Bean BookingCancellation bookingCancellation(JdbcClient jdbc, SagaRepository sagas, Clock clock, DataSource dataSource) {
+        return new BookingCancellation(jdbc, sagas, clock, dataSource);
+    }
     @Bean IdempotencyService idempotencyService(JdbcClient jdbc) { return new IdempotencyService(jdbc); }
 
     /** Nightly purge of old Idempotency-Keys (ADR-20 retention). */
@@ -172,7 +179,10 @@ public class BookingConfig {
                 new AuthorizePaymentStep(payments, holds, extendHoldBy),
                 new IssueTicketStep(jdbc, holds, new PnrGenerator(), clock, dataSource),
                 new CommitCoinsStep(rewards),
-                new CapturePaymentStep(payments)),
+                new CapturePaymentStep(payments),
+                new RefundPaymentStep(payments),
+                new RefundCoinsStep(rewards),
+                new ReleaseSeatsStep(holds)),
                 new SagaBackoff(backoffBase, backoffCap, RandomGenerator.getDefault()), clock, dataSource, lease, attempts,
                 meters, events);
     }

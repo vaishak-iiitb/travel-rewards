@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.travelrewards.booking.bookings.BookingCancellation;
 import com.travelrewards.booking.bookings.BookingEvents;
 import com.travelrewards.booking.clients.RemoteResult;
 import com.travelrewards.booking.flights.FareTemplate;
@@ -22,6 +23,8 @@ import com.travelrewards.booking.saga.SagaState;
 import com.travelrewards.booking.saga.SagaStep;
 import com.travelrewards.booking.saga.StepResult;
 import com.travelrewards.booking.testsupport.MutableClock;
+import com.travelrewards.commons.error.ConflictException;
+import com.travelrewards.commons.error.NotFoundException;
 import com.travelrewards.commons.outbox.OutboxRepository;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
@@ -118,6 +121,7 @@ class SagaRecoveryTest {
     List<Crashing> steps;
     SagaOrchestrator orchestrator;
     SagaRunner runner;
+    BookingCancellation cancellation;
 
     @BeforeAll
     static void setUp() {
@@ -130,7 +134,7 @@ class SagaRecoveryTest {
         config.setMaximumPoolSize(POOL);
         dataSource = new HikariDataSource(config);
         jdbc = JdbcClient.create(dataSource);
-        new FlightSeeder(jdbc, dataSource, CLOCK, ZoneId.of("Asia/Kolkata"), FareTemplate.DEFAULT).seed(LocalDate.of(2026, 6, 15), 6);
+        new FlightSeeder(jdbc, dataSource, CLOCK, ZoneId.of("Asia/Kolkata"), FareTemplate.DEFAULT).seed(LocalDate.of(2026, 6, 15), 14);
         holds = new HoldService(new HoldRepository(jdbc), new FareBucketRepository(jdbc), CLOCK,
                 Duration.ofMinutes(10), Duration.ofMinutes(15), dataSource);
         sagas = new SagaRepository(jdbc, new ObjectMapper());
@@ -154,13 +158,17 @@ class SagaRecoveryTest {
                 new Crashing(new AuthorizePaymentStep(payments, holds, Duration.ofMinutes(5))),
                 new Crashing(new IssueTicketStep(jdbc, holds, new PnrGenerator(), CLOCK, dataSource)),
                 new Crashing(new CommitCoinsStep(rewards)),
-                new Crashing(new CapturePaymentStep(payments)));
+                new Crashing(new CapturePaymentStep(payments)),
+                new Crashing(new RefundPaymentStep(payments)),
+                new Crashing(new RefundCoinsStep(rewards)),
+                new Crashing(new ReleaseSeatsStep(holds)));
         orchestrator = new SagaOrchestrator(sagas, List.copyOf(steps),
                 new SagaBackoff(Duration.ofSeconds(1), Duration.ofMinutes(1), () -> 0L), CLOCK, dataSource, LEASE, 3,
                 new SimpleMeterRegistry(), new BookingEvents(jdbc, new OutboxRepository(jdbc), CLOCK));
         runner = new SagaRunner(sagas, orchestrator, CLOCK);
+        cancellation = new BookingCancellation(jdbc, sagas, CLOCK, dataSource);
         // Sagas left unfinished by earlier tests would be driven by this test's runner (and fakes): park them.
-        jdbc.sql("UPDATE saga_instances SET next_retry_at = TIMESTAMPTZ '2100-01-01' WHERE state NOT IN ('CONFIRMED','COMPENSATED')").update();
+        jdbc.sql("UPDATE saga_instances SET next_retry_at = TIMESTAMPTZ '2100-01-01' WHERE state NOT IN ('CONFIRMED','COMPENSATED','CANCELLED')").update();
     }
 
     Crashing step(BookingStep id) {
@@ -172,7 +180,7 @@ class SagaRecoveryTest {
     @ParameterizedTest(name = "crash {0} of each forward step")
     @EnumSource(When.class)
     void aWorkerDyingAroundAnyForwardStepIsRecoveredWithEveryEffectExactlyOnce(When when) {
-        for (BookingStep crashAt : BookingStep.values()) {
+        for (BookingStep crashAt : BookingStep.forward()) {
             Booking b = newBooking(2, 100, "tok_visa");
             step(crashAt).armed = when;
             assertThatThrownBy(() -> orchestrator.runUntilWaiting(b.saga, 20)).isInstanceOf(Crash.class);
@@ -193,7 +201,7 @@ class SagaRecoveryTest {
             assertThat(events(b, "booking.confirmed")).isEqualTo(1);
             assertThat(events(b, "booking.failed")).isZero();
         }
-        int sagasRun = BookingStep.values().length;
+        int sagasRun = BookingStep.forward().size();
         assertThat(rewards.reserveEffects.get()).isEqualTo(sagasRun);
         assertThat(rewards.commitEffects.get()).isEqualTo(sagasRun);
         assertThat(payments.authorizeEffects.get()).isEqualTo(sagasRun);
@@ -221,6 +229,102 @@ class SagaRecoveryTest {
             assertThat(eventField(b, "booking.failed", "reason")).isEqualTo("PAYMENT_DECLINED: do_not_honor");
         }
         assertThat(rewards.releaseEffects.get()).isEqualTo(2);
+    }
+
+    // ------------------------------------------------------------------ cancellation (S27)
+
+    Booking confirmedBooking(long coins) {
+        Booking b = newBooking(2, coins, "tok_visa");
+        assertThat(orchestrator.runUntilWaiting(b.saga, 20)).isEqualTo(SagaState.CONFIRMED);
+        return b;
+    }
+
+    @ParameterizedTest(name = "crash {0} of each cancellation step")
+    @EnumSource(When.class)
+    void aWorkerDyingAroundAnyCancellationStepIsRecoveredWithEveryRefundExactlyOnce(When when) {
+        for (BookingStep crashAt : BookingStep.cancellation()) {
+            Booking b = confirmedBooking(100);
+            assertThat(seats(b.bucket)).isEqualTo(28);
+            assertThat(cancellation.cancel(b.id, b.user).started()).isTrue();
+            assertThat(bookingStatus(b)).isEqualTo("CANCELLING");
+            step(crashAt).armed = when;
+            assertThatThrownBy(() -> orchestrator.runUntilWaiting(b.saga, 20)).isInstanceOf(Crash.class);
+            assertThat(bookingStatus(b)).as("nothing final after a crash at %s", crashAt).isEqualTo("CANCELLING");
+
+            CLOCK.advance(LEASE.plusSeconds(1));
+            assertThat(runner.runDue(50, 20)).isEqualTo(1);
+
+            String ref = b.id.toString();
+            assertThat(sagaState(b)).as("crash %s %s", when, crashAt).isEqualTo(SagaState.CANCELLED);
+            assertThat(bookingStatus(b)).isEqualTo("CANCELLED");
+            assertThat(holdStatus(b)).isEqualTo("CANCELLED");
+            assertThat(seats(b.bucket)).isEqualTo(30);
+            assertThat(rewards.reservations).containsEntry(ref, "REFUNDED");
+            assertThat(payments.payments).containsEntry(ref, "REFUNDED");
+            assertThat(events(b, "booking.confirmed")).isEqualTo(1);
+            assertThat(events(b, "booking.cancelled")).isEqualTo(1);
+            assertThat(eventField(b, "booking.cancelled", "coins_refunded")).isEqualTo("100");
+            assertThat(cancellation.cancel(b.id, b.user).started()).as("cancelling again changes nothing").isFalse();
+        }
+        int sagasRun = BookingStep.cancellation().size();
+        assertThat(rewards.refundEffects.get()).isEqualTo(sagasRun);
+        assertThat(payments.refundEffects.get()).isEqualTo(sagasRun);
+        assertThat(invariant.violations()).isEmpty();
+    }
+
+    @Test
+    void onlyAConfirmedBookingCanBeCancelledOnlyByItsOwnerAndOnlyBeforeDeparture() {
+        Booking pending = newBooking(1, 0, "tok_visa"); // its saga has not run
+        assertThatThrownBy(() -> cancellation.cancel(pending.id, pending.user))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("PENDING");
+        Booking failed = newBooking(1, 0, "tok_decline_do_not_honor");
+        assertThat(orchestrator.runUntilWaiting(failed.saga, 20)).isEqualTo(SagaState.COMPENSATED);
+        assertThatThrownBy(() -> cancellation.cancel(failed.id, failed.user))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("FAILED");
+
+        Booking b = confirmedBooking(0);
+        assertThatThrownBy(() -> cancellation.cancel(b.id, UUID.randomUUID())).isInstanceOf(NotFoundException.class);
+        Instant departure = jdbc.sql("""
+                SELECT fi.departure_at FROM fare_buckets fb JOIN flight_instances fi ON fi.id = fb.flight_instance_id
+                WHERE fb.id = :b""").param("b", b.bucket).query(Timestamp.class).single().toInstant();
+        CLOCK.set(departure);
+        assertThatThrownBy(() -> cancellation.cancel(b.id, b.user))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("departed");
+        assertThat(bookingStatus(b)).isEqualTo("CONFIRMED");
+        assertThat(sagaState(b)).isEqualTo(SagaState.CONFIRMED);
+    }
+
+    /**
+     * Two cancel requests for one booking at once (a double tap), 30 times: exactly one starts the
+     * cancellation and the other sees it under way. Break-it: without FOR UPDATE on the booking row,
+     * both read CONFIRMED, and the loser fails on the saga it can no longer re-open.
+     */
+    @Test
+    void twoCancelsAtOnceStartOneCancellation() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int i = 0; i < 30; i++) {
+                Booking b = confirmedBooking(0);
+                CyclicBarrier barrier = new CyclicBarrier(2);
+                List<Future<Boolean>> both = new ArrayList<>();
+                for (int t = 0; t < 2; t++) {
+                    both.add(pool.submit(() -> {
+                        barrier.await(10, TimeUnit.SECONDS);
+                        return cancellation.cancel(b.id, b.user).started();
+                    }));
+                }
+                int started = 0;
+                for (Future<Boolean> f : both) {
+                    started += f.get(10, TimeUnit.SECONDS) ? 1 : 0;
+                }
+                assertThat(started).as("iteration %d", i).isEqualTo(1);
+                assertThat(sagaState(b)).isEqualTo(SagaState.CANCELLING_PAYMENT);
+                // park it: this test is about the request, not the saga
+                jdbc.sql("UPDATE saga_instances SET next_retry_at = TIMESTAMPTZ '2100-01-01' WHERE id = :s").param("s", b.saga).update();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     // ------------------------------------------------------------------ after the pivot: retry, never undo

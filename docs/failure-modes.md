@@ -35,6 +35,7 @@ Invariant numbers refer to HANDOFF 3.2:
 
 | Failure | Detection | Mitigation | Test |
 |---|---|---|---|
+| A cancellation step is refused (payment not refundable, reservation not committed) | the saga stays CANCELLING; `booking.saga.stuck` | CANCEL steps (S27) are retried until they succeed and never walked back; a refusal cannot fix itself, so an operator looks (runbook: stuck saga). | SagaRecoveryTest (crash around each cancel step), E06 |
 | booking-service dies mid-step (before or after the effect) | the saga stays non-terminal; `booking.saga.stuck` if it lasts | State lives in `saga_instances`. When the lease runs out, the recovery runner (every 1 s) claims the saga again and re-runs the step with the same key. The pivot is replay-safe (an existing PNR means done). | SagaRecoveryTest (every step, before and after its effect), E04 (kill -9 during reserve, authorize, commit, capture) |
 | rewards or payment dies mid-request | `booking.client.call{result=unavailable}` | The request either committed (replayed later) or did not (redone). If the service stays down past the saga's retry budget, compensation runs by reference. | E04 (kill -9 rewards and payment) |
 | booking-service dies between the 202 and the saga start | none needed | The saga row is written in the same transaction as the booking. The kick-off is only a shortcut; the runner picks the saga up. | SagaRecoveryTest, E04 |

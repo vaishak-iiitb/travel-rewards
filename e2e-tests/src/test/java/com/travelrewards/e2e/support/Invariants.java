@@ -29,7 +29,7 @@ public final class Invariants {
     public void assertAll(String scenario, Duration quiesce) {
         Instant start = Instant.now();
         Wait.until("all sagas terminal", quiesce, () -> stack.bookingDb.scalar(
-                "SELECT COUNT(*) FROM saga_instances WHERE state NOT IN ('CONFIRMED','COMPENSATED')") == 0);
+                "SELECT COUNT(*) FROM saga_instances WHERE state NOT IN ('CONFIRMED','COMPENSATED','CANCELLED')") == 0);
         List<String> violations = new ArrayList<>();
 
         // 1. Inventory: seats_available >= 0 and available + active holds + confirmed = total, per fare bucket.
@@ -85,8 +85,9 @@ public final class Invariants {
             if (pay != null && ((Number) pay.get("n")).intValue() > 1) {
                 violations.add("4 two payments for booking " + id);
             }
-            if (((Number) b.get("events")).intValue() != 1) {
-                violations.add("4 booking " + id + " has " + b.get("events") + " outcome events (want 1)");
+            int wantEvents = "CANCELLED".equals(b.get("status")) ? 2 : 1; // S27: confirmed, then cancelled
+            if (((Number) b.get("events")).intValue() != wantEvents) {
+                violations.add("4 booking " + id + " has " + b.get("events") + " outcome events (want " + wantEvents + ")");
             }
             switch ((String) b.get("status")) {
                 case "CONFIRMED" -> {
@@ -109,6 +110,13 @@ public final class Invariants {
                     if (pay != null && ("AUTHORIZED".equals(pay.get("status")) || "CAPTURED".equals(pay.get("status"))))
                         violations.add("5 orphan authorization: failed " + id + " payment " + pay.get("status"));
                     if (((Number) b.get("tickets")).intValue() != 0) violations.add("5 failed " + id + " has tickets");
+                }
+                case "CANCELLED" -> { // S27: everything given back, once
+                    if (!"CANCELLED".equals(holds)) violations.add("5 cancelled " + id + " but hold " + holds);
+                    if (coins > 0 && (res == null || !"REFUNDED".equals(res.get("status")) || ((Number) res.get("amount")).longValue() != coins))
+                        violations.add("5 cancelled " + id + " but coins " + res);
+                    if (cash > 0 && (pay == null || !"REFUNDED".equals(pay.get("status")) || ((Number) pay.get("amount_paise")).longValue() != cash))
+                        violations.add("5 cancelled " + id + " but payment " + pay);
                 }
                 default -> violations.add("5 booking " + id + " still " + b.get("status"));
             }

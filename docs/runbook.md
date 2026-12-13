@@ -20,7 +20,7 @@ docker exec -it tr-postgres psql -U postgres -d booking_db   # or rewards_db, pa
 ```sql
 SELECT s.id, s.booking_id, s.state, s.attempt, s.next_retry_at, b.created_at
 FROM saga_instances s JOIN bookings b ON b.id = s.booking_id
-WHERE s.state NOT IN ('CONFIRMED', 'COMPENSATED') AND b.created_at < now() - interval '15 min'
+WHERE s.state NOT IN ('CONFIRMED', 'COMPENSATED', 'CANCELLED') AND b.created_at < now() - interval '15 min'
 ORDER BY b.created_at;
 
 SELECT step, direction, outcome, detail, at FROM saga_step_log WHERE saga_id = :saga ORDER BY at;

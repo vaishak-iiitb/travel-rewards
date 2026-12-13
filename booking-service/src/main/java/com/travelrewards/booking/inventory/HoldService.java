@@ -84,6 +84,20 @@ public class HoldService {
         return Boolean.TRUE.equals(tx.execute(status -> endAndRestore(holdId, HoldStatus.RELEASED)));
     }
 
+    /**
+     * A confirmed booking was cancelled (S27): CONFIRMED -> CANCELLED and its seats back, atomically.
+     * False (no-op) if the booking has no CONFIRMED hold, e.g. a re-run after it already happened.
+     */
+    public boolean cancelConfirmed(UUID bookingId) {
+        return Boolean.TRUE.equals(tx.execute(status -> holds.findByBooking(bookingId)
+                .flatMap(h -> holds.cancelConfirmed(h.id()))
+                .map(h -> {
+                    buckets.restore(h.fareBucketId(), h.quantity());
+                    return true;
+                })
+                .orElse(false)));
+    }
+
     /** Extends a live hold by up to {@code by}, never past its hard cap. Empty if it is no longer live. */
     public Optional<Instant> extend(UUID holdId, Duration by) {
         Instant now = clock.instant();

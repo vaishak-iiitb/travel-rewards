@@ -129,7 +129,10 @@ class SagaStepsTest {
                 new AuthorizePaymentStep(payments, holds, Duration.ofMinutes(5)),
                 new IssueTicketStep(jdbc, holds, () -> pnrs.get(), CLOCK, dataSource),
                 passThrough(BookingStep.COMMIT_COINS),
-                passThrough(BookingStep.CAPTURE_PAYMENT));
+                passThrough(BookingStep.CAPTURE_PAYMENT),
+                passThrough(BookingStep.REFUND_PAYMENT),
+                passThrough(BookingStep.REFUND_COINS),
+                passThrough(BookingStep.RELEASE_SEATS));
         return new SagaOrchestrator(sagas, steps, new SagaBackoff(Duration.ofSeconds(1), Duration.ofMinutes(1), () -> 0L),
                 CLOCK, dataSource, Duration.ofSeconds(30), 3, new SimpleMeterRegistry());
     }

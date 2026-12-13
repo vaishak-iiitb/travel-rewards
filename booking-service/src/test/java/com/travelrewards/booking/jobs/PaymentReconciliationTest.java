@@ -55,6 +55,7 @@ class PaymentReconciliationTest {
         @Override public RemoteResult<Payment> authorize(String r, long a, String t, String k) { throw new UnsupportedOperationException(); }
         @Override public RemoteResult<Payment> capture(UUID id, String k) { throw new UnsupportedOperationException(); }
         @Override public RemoteResult<Voided> voidByReference(String r, String k) { throw new UnsupportedOperationException(); }
+        @Override public RemoteResult<Payment> refund(UUID id, String k) { throw new UnsupportedOperationException(); }
     }
 
     @BeforeAll
@@ -99,15 +100,20 @@ class PaymentReconciliationTest {
         booking("CONFIRMED", 0, t);   // coins only: no payment expected, not checked
         UUID unreachable = booking("CONFIRMED", 10_000, t);
         gw.down.add(unreachable.toString());
+        gw.status.put(booking("CANCELLED", 10_000, t).toString(), "REFUNDED"); // S27: fine
+        UUID cancelledStillCaptured = booking("CANCELLED", 10_000, t);
+        gw.status.put(cancelledStillCaptured.toString(), "CAPTURED");
+        gw.status.put(booking("CANCELLING", 10_000, t).toString(), "CAPTURED"); // still refunding: not checked
 
         PaymentReconciliation.Report r = new PaymentReconciliation(jdbc, gw, new MutableClock(NOW), 10_000)
                 .run(Duration.ofHours(25), Duration.ofMinutes(5));
 
         assertThat(r.mismatches()).extracting(PaymentReconciliation.Mismatch::bookingId)
-                .containsExactlyInAnyOrder(confirmedOnlyAuthorized, confirmedNoPayment, failedOrphanAuth, failedCaptured);
+                .containsExactlyInAnyOrder(confirmedOnlyAuthorized, confirmedNoPayment, failedOrphanAuth, failedCaptured,
+                        cancelledStillCaptured);
         assertThat(r.mismatches()).filteredOn(m -> m.bookingId().equals(confirmedNoPayment))
                 .extracting(PaymentReconciliation.Mismatch::paymentStatus).containsExactly("NONE");
-        assertThat(r.checked()).isEqualTo(9);
+        assertThat(r.checked()).isEqualTo(11);
         assertThat(r.unchecked()).isEqualTo(1);
     }
 

@@ -36,8 +36,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * </ol>
  *
  * <p>Failures: a definitive failure before the pivot starts compensation from the previous step; a
- * step whose retries run out (outcome unknown) is compensated too. After the pivot, and while
- * compensating, steps are retried with backoff until they succeed.
+ * step whose retries run out (outcome unknown) is compensated too. After the pivot, while
+ * compensating and while cancelling (S27), steps are retried with backoff until they succeed.
  */
 public class SagaOrchestrator {
 
@@ -148,6 +148,8 @@ public class SagaOrchestrator {
                 finished = sagas.finishBooking(saga.bookingId(), "CONFIRMED", null, at);
             } else if (d.state == SagaState.COMPENSATED) {
                 finished = sagas.finishBooking(saga.bookingId(), "FAILED", (String) d.context.get("failure_reason"), at);
+            } else if (d.state == SagaState.CANCELLED) {
+                finished = sagas.finishCancellation(saga.bookingId(), at);
             }
             if (finished) {
                 onFinish.finished(saga, d.state, d.context, at);
@@ -175,7 +177,7 @@ public class SagaOrchestrator {
 
     private static StepResult run(SagaStep step, Direction direction, SagaContext ctx) {
         try {
-            StepResult r = direction == Direction.FORWARD ? step.execute(ctx) : step.compensate(ctx);
+            StepResult r = direction == Direction.COMPENSATE ? step.compensate(ctx) : step.execute(ctx);
             return r == null ? new StepResult.Retry("step returned null") : r;
         } catch (RuntimeException e) {
             return new StepResult.Retry(e.toString());

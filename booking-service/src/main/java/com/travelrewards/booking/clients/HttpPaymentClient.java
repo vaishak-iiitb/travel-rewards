@@ -29,6 +29,12 @@ public class HttpPaymentClient implements PaymentClient {
     }
 
     @Override
+    public RemoteResult<Payment> refund(UUID paymentId, String idempotencyKey) {
+        return http.post("refund", "/payments/" + paymentId + "/refund", null,
+                ResilientHttp.headers(apiKey, idempotencyKey), HttpPaymentClient::payment);
+    }
+
+    @Override
     public RemoteResult<Voided> voidByReference(String merchantRef, String idempotencyKey) {
         return http.post("void", "/payments/void-by-reference", Map.of("merchant_ref", merchantRef),
                 ResilientHttp.headers(apiKey, idempotencyKey), j -> new Voided(j.path("outcome").asText()));

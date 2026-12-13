@@ -114,6 +114,26 @@ class BookingApiIntegrationTest {
     // --- happy path and the one-transaction write ---
 
     @Test
+    void cancelAcceptsAConfirmedBookingOnceAndRefusesTheRest() throws Exception {
+        UUID user = UUID.randomUUID();
+        String id = json.readTree(create(user, key(), body(fare(0).id, 1, 0, "tok_visa")).getBody()).get("id").asText();
+        assertProblem(cancel(user, id), 409, "BOOKING_NOT_CANCELLABLE"); // still PENDING
+        // as if the saga had finished
+        jdbc.sql("UPDATE bookings SET status = 'CONFIRMED' WHERE id = :id").param("id", UUID.fromString(id)).update();
+        jdbc.sql("UPDATE saga_instances SET state = 'CONFIRMED' WHERE booking_id = :id").param("id", UUID.fromString(id)).update();
+
+        assertProblem(cancel(UUID.randomUUID(), id), 404, "BOOKING_NOT_FOUND");
+        ResponseEntity<String> r = cancel(user, id);
+        assertThat(r.getStatusCode().value()).isEqualTo(202);
+        JsonNode b = json.readTree(r.getBody());
+        assertThat(b.get("status").asText()).isEqualTo("CANCELLING");
+        assertThat(b.at("/saga/state").asText()).isEqualTo("CANCELLING_PAYMENT");
+        ResponseEntity<String> again = cancel(user, id);
+        assertThat(again.getStatusCode().value()).isEqualTo(202);
+        assertThat(json.readTree(again.getBody()).get("status").asText()).isEqualTo("CANCELLING");
+    }
+
+    @Test
     void aTokenRevokedByLogoutAtRewardsIsRefusedHereToo() {
         UUID user = UUID.randomUUID();
         String jti = UUID.randomUUID().toString();
@@ -471,6 +491,12 @@ class BookingApiIntegrationTest {
             h.set("Idempotency-Key", key);
         }
         return http.exchange("/api/bookings", HttpMethod.POST, new HttpEntity<>(body, h), String.class);
+    }
+
+    ResponseEntity<String> cancel(UUID user, String bookingId) {
+        HttpHeaders h = new HttpHeaders();
+        h.setBearerAuth(token(user));
+        return http.exchange("/api/bookings/" + bookingId + "/cancel", HttpMethod.POST, new HttpEntity<>(h), String.class);
     }
 
     ResponseEntity<String> listWith(String bearer) {

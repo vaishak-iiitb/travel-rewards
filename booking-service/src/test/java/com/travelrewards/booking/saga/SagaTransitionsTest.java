@@ -46,7 +46,17 @@ class SagaTransitionsTest {
                 Arguments.of(COMPENSATING_COINS, FAILED, null),
                 Arguments.of(COMPENSATING_INVENTORY, DONE, COMPENSATED),
                 Arguments.of(COMPENSATING_INVENTORY, EXHAUSTED, null),
+                // cancellation (S27): forward through its own steps, only on success, never back
+                Arguments.of(CANCELLING_PAYMENT, DONE, CANCELLING_COINS),
+                Arguments.of(CANCELLING_PAYMENT, FAILED, null),
+                Arguments.of(CANCELLING_PAYMENT, EXHAUSTED, null),
+                Arguments.of(CANCELLING_COINS, DONE, CANCELLING_INVENTORY),
+                Arguments.of(CANCELLING_COINS, FAILED, null),
+                Arguments.of(CANCELLING_INVENTORY, DONE, CANCELLED),
+                Arguments.of(CANCELLING_INVENTORY, EXHAUSTED, null),
                 // terminal
+                Arguments.of(CANCELLED, DONE, null),
+                Arguments.of(CANCELLED, FAILED, null),
                 Arguments.of(CONFIRMED, DONE, null),
                 Arguments.of(CONFIRMED, FAILED, null),
                 Arguments.of(COMPENSATED, DONE, null),
@@ -89,5 +99,19 @@ class SagaTransitionsTest {
         assertThat(CONFIRMED.terminal()).isTrue();
         assertThat(COMPENSATED.terminal()).isTrue();
         assertThat(COMPENSATING_COINS.direction()).isEqualTo(SagaState.Direction.COMPENSATE);
+        assertThat(CANCELLED.terminal()).isTrue();
+        assertThat(BookingStep.forward()).last().isEqualTo(BookingStep.CAPTURE_PAYMENT);
+        assertThat(BookingStep.cancellation()).containsExactly(
+                BookingStep.REFUND_PAYMENT, BookingStep.REFUND_COINS, BookingStep.RELEASE_SEATS);
+    }
+
+    @Test
+    void onlyAConfirmedSagaCanBeCancelledAndItStartsByRefundingThePayment() {
+        assertThat(SagaTransitions.cancel(CONFIRMED)).isEqualTo(CANCELLING_PAYMENT);
+        for (SagaState s : SagaState.values()) {
+            if (s != CONFIRMED) {
+                assertThatThrownBy(() -> SagaTransitions.cancel(s)).as(s.name()).isInstanceOf(IllegalStateException.class);
+            }
+        }
     }
 }
