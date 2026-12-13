@@ -53,4 +53,25 @@ public class OutboxRepository {
                 .single();
         return count == null ? 0 : count;
     }
+
+    /**
+     * Retention (ADR-13): deletes rows <b>published</b> before {@code cutoff}, 1,000 per statement.
+     * Unpublished rows are never deleted, however old: a deleted unsent event is lost for good.
+     *
+     * @return rows deleted
+     */
+    public int deletePublishedBefore(java.time.Instant cutoff) {
+        int total = 0;
+        int n;
+        do {
+            n = jdbcClient.sql("""
+                    DELETE FROM outbox WHERE id IN (
+                        SELECT id FROM outbox WHERE published_at IS NOT NULL AND published_at < :cutoff ORDER BY id LIMIT 1000)
+                    """)
+                    .param("cutoff", java.sql.Timestamp.from(cutoff))
+                    .update();
+            total += n;
+        } while (n == 1000);
+        return total;
+    }
 }

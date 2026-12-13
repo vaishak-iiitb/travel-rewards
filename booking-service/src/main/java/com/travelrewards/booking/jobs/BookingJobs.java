@@ -39,6 +39,8 @@ public class BookingJobs {
     private final int sagaBatch;
     private final int sagaMaxSteps;
     private final com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyCleanup;
+    private final com.travelrewards.commons.outbox.OutboxRepository outboxRepository;
+    private final Clock clock;
 
     public BookingJobs(HoldService holds, MeterRegistry meters, JdbcClient jdbc, DataSource dataSource, Clock clock,
                        SagaRunner sagaRunner, KafkaTemplate<String, String> kafka,
@@ -46,8 +48,11 @@ public class BookingJobs {
                        @Value("${booking.hold.sweep-max-batches:20}") int maxBatches,
                        @Value("${booking.saga.run-batch:50}") int sagaBatch,
                        @Value("${booking.saga.max-steps-per-run:20}") int sagaMaxSteps,
-                       com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyCleanup) {
+                       com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyCleanup,
+                       com.travelrewards.commons.outbox.OutboxRepository outboxRepository) {
         this.idempotencyCleanup = idempotencyCleanup;
+        this.outboxRepository = outboxRepository;
+        this.clock = clock;
         this.sweeper = new HoldSweeper(holds, batch, maxBatches, meters);
         this.sagaRunner = sagaRunner;
         this.sagaBatch = sagaBatch;
@@ -91,6 +96,17 @@ public class BookingJobs {
     @Scheduled(cron = "${idempotency.cleanup-cron:0 45 3 * * *}", zone = "UTC")
     void purgeIdempotencyKeys() {
         idempotencyCleanup.run();
+    }
+
+    /** ADR-13 retention: published outbox rows older than 7 days (unsent rows are never deleted). */
+    @Scheduled(cron = "${outbox.cleanup-cron:0 30 3 * * *}", zone = "UTC")
+    void cleanupOutbox() {
+        try {
+            int n = outboxRepository.deletePublishedBefore(clock.instant().minus(java.time.Duration.ofDays(7)));
+            log.info("outbox cleanup deleted {} published row(s) older than 7 days", n);
+        } catch (RuntimeException e) {
+            log.warn("outbox cleanup failed; next run retries: {}", e.toString());
+        }
     }
 
     @Scheduled(fixedDelayString = "${booking.outbox.publish-interval:500ms}")

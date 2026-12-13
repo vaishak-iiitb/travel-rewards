@@ -79,9 +79,25 @@ public class PaymentConfig {
     static class Housekeeping {
 
         private final com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyCleanup;
+        private final OutboxRepository outboxRepository;
+        private final Clock clock;
 
-        Housekeeping(com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyCleanup) {
+        Housekeeping(com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyCleanup,
+                     OutboxRepository outboxRepository, Clock clock) {
             this.idempotencyCleanup = idempotencyCleanup;
+            this.outboxRepository = outboxRepository;
+            this.clock = clock;
+        }
+
+        /** ADR-13 retention: delivered webhook (outbox) rows older than 7 days (unsent rows are never deleted). */
+        @Scheduled(cron = "${outbox.cleanup-cron:0 30 3 * * *}", zone = "UTC")
+        void cleanupOutbox() {
+            try {
+                int n = outboxRepository.deletePublishedBefore(clock.instant().minus(java.time.Duration.ofDays(7)));
+                log.info("outbox cleanup deleted {} delivered webhook row(s) older than 7 days", n);
+            } catch (RuntimeException e) {
+                log.warn("outbox cleanup failed; next run retries: {}", e.toString());
+            }
         }
 
         @Scheduled(cron = "${idempotency.cleanup-cron:0 45 3 * * *}", zone = "UTC")
