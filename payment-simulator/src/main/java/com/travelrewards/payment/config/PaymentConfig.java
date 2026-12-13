@@ -115,8 +115,12 @@ public class PaymentConfig {
         private final OutboxPublisher publisher;
 
         Webhooks(JdbcClient jdbc, DataSource dataSource, ChaosEngine chaos, Clock clock, PaymentProperties props) {
-            this.publisher = new OutboxPublisher(jdbc, dataSource, new WebhookSender(props.webhook().url(), chaos),
+            this.publisher = new OutboxPublisher(jdbc, dataSource, new WebhookSender(props.webhook().url(), chaos, props.webhook().secret(), clock),
                     clock, props.webhook().batchSize());
+            String secret = props.webhook().secret();
+            if (secret == null || secret.isBlank()) {
+                log.warn("PAYMENT_WEBHOOK_SECRET is not set: webhooks are sent unsigned (local dev only)");
+            }
         }
 
         @Bean

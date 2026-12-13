@@ -38,7 +38,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  * Webhook-Id. A receiver that fails gets the event again later, so receivers must dedupe.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
-        "payment.api-key=test-key", "payment.webhook.poll-interval=100ms"})
+        "payment.api-key=test-key", "payment.webhook.poll-interval=100ms", "payment.webhook.secret=whsec_test"})
 @Testcontainers
 class PaymentWebhookIntegrationTest {
 
@@ -46,7 +46,7 @@ class PaymentWebhookIntegrationTest {
     @ServiceConnection
     static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
 
-    record Delivery(String webhookId, JsonNode body) {}
+    record Delivery(String webhookId, JsonNode body, String raw, String signature) {}
 
     static final List<Delivery> DELIVERIES = new CopyOnWriteArrayList<>();
     static final AtomicInteger FAILURES_TO_INJECT = new AtomicInteger();
@@ -60,8 +60,9 @@ class PaymentWebhookIntegrationTest {
                 byte[] body = exchange.getRequestBody().readAllBytes();
                 int status = FAILURES_TO_INJECT.getAndUpdate(n -> Math.max(0, n - 1)) > 0 ? 500 : 204;
                 if (status == 204) {
-                    DELIVERIES.add(new Delivery(exchange.getRequestHeaders().getFirst("Webhook-Id"),
-                            JSON.readTree(new String(body, StandardCharsets.UTF_8))));
+                    String raw = new String(body, StandardCharsets.UTF_8);
+                    DELIVERIES.add(new Delivery(exchange.getRequestHeaders().getFirst("Webhook-Id"), JSON.readTree(raw), raw,
+                            exchange.getRequestHeaders().getFirst("Webhook-Signature")));
                 }
                 exchange.sendResponseHeaders(status, -1);
                 exchange.close();
@@ -105,6 +106,20 @@ class PaymentWebhookIntegrationTest {
             assertThat(d.body().get("payment").get("payment_id").asText()).isEqualTo(id);
         });
         assertThat(mine.get(1).body().get("payment").get("status").asText()).isEqualTo("CAPTURED");
+    }
+
+    /** Every delivery carries a signature over its raw body that verifies with the shared secret, and only with it. */
+    @Test
+    void everyDeliveryIsSignedOverItsRawBody() throws Exception {
+        String ref = "order-" + UUID.randomUUID();
+        authorize(ref);
+        Delivery d = awaitDeliveries(ref, 1).get(0);
+        assertThat(d.signature()).startsWith("t=");
+        Instant now = Instant.now();
+        Duration tolerance = Duration.ofMinutes(5);
+        assertThat(com.travelrewards.commons.security.WebhookSignature.verify("whsec_test", d.signature(), d.raw(), now, tolerance)).isTrue();
+        assertThat(com.travelrewards.commons.security.WebhookSignature.verify("wrong", d.signature(), d.raw(), now, tolerance)).isFalse();
+        assertThat(com.travelrewards.commons.security.WebhookSignature.verify("whsec_test", d.signature(), d.raw() + " ", now, tolerance)).isFalse();
     }
 
     @Test

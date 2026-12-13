@@ -49,4 +49,9 @@ Set `PAYMENT_WEBHOOK_URL` to enable them. Every state change (`payment.authorize
  "payment":{"payment_id":"…","merchant_ref":"…","status":"CAPTURED","amount_paise":50000,"currency":"INR"}}
 ```
 
-A non-2xx response or a timeout is retried on the next poll (default every 500 ms). Webhooks are not signed. A real gateway signs them with an HMAC over the body and a timestamp; see `docs/notes/payments-domain.md`.
+A non-2xx response or a timeout is retried on the next poll (default every 500 ms). **Signature.** When `PAYMENT_WEBHOOK_SECRET` is set, every delivery carries `Webhook-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>`, and is re-signed on each attempt. A receiver should:
+1. Verify against the **raw** bytes, before parsing.
+2. Reject a timestamp more than about 5 minutes away from its own clock.
+3. Then dedupe on `Webhook-Id`.
+
+`WebhookSignature.verify` in `platform-commons` does steps 1 and 2. Without a secret, webhooks are sent unsigned and the simulator logs a warning at startup (local dev only). The scheme follows the common gateway pattern; it is simulated and is not any real gateway's format.

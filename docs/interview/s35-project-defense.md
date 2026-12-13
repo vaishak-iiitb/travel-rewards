@@ -62,7 +62,7 @@ The order comes from what S26 *measured* saturating, then from reasoning.
 - **Kafka:** replication factor 3 with `min.insync.replicas=2`. The topics here use 1 replica.
 - **Databases:** managed Postgres with PITR backups, separate instances per service.
 - **Keys and identity:** JWT keys in a KMS with rotation by `kid`; a real IdP; mTLS between services.
-- **Webhooks:** signed, plus a booking-side receiver. Neither exists today.
+- **Webhooks:** a booking-side receiver (verify the signature, dedupe on `Webhook-Id`), and secret rotation. Signing exists; the receiver doesn't.
 - **Payments:** a payment reconciliation job. S26 found one stray AUTHORIZED payment from a manual demo, which such a job would flag.
 - **Observability:** OpenTelemetry tracing across the saga.
 - **Events:** a schema registry.

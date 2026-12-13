@@ -489,7 +489,7 @@ POST /api/bookings   Idempotency-Key: 7f3…
 proxy_set_header X-Forwarded-For $remote_addr;   # overwrite, never append client-supplied
 ```
 
-**8. Gotchas.** A JWT's claims are signed, not encrypted, so they are readable by anyone. The webhooks from the simulator are **not signed** (a real gateway uses an HMAC), which is noted in `docs/notes/payments-domain.md`. Failing closed on login means a Redis outage blocks logins; that is the deliberate trade.
+**8. Gotchas.** A JWT's claims are signed, not encrypted, so they are readable by anyone. The simulator's webhooks are HMAC-signed over the timestamp and the raw body. A receiver must verify before parsing, because re-serialised JSON won't match. Failing closed on login means a Redis outage blocks logins; that is the deliberate trade.
 
 ---
 
@@ -525,7 +525,7 @@ A **void** cancels an authorization before capture, and a **refund** returns cap
 - Treating a timeout as a decline and charging twice on retry.
 - Floating-point money.
 - Trusting webhook order.
-- Unsigned webhooks.
+- Unsigned webhooks, or verifying the signature after parsing the JSON.
 - No reconciliation.
 
 **6. Questions.**

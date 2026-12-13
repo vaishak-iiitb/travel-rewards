@@ -19,7 +19,8 @@ public record PaymentProperties(
         @DefaultValue Webhook webhook,
         ChaosSettings chaos) {
 
-    public record Webhook(URI url, @DefaultValue("500ms") Duration pollInterval, @DefaultValue("50") int batchSize) {}
+    /** @param secret HMAC key for Webhook-Signature (PAYMENT_WEBHOOK_SECRET); blank = unsigned, local dev only */
+    public record Webhook(URI url, @DefaultValue("500ms") Duration pollInterval, @DefaultValue("50") int batchSize, String secret) {}
 
     public ChaosSettings initialChaos() {
         return chaos == null ? ChaosSettings.off() : chaos;
