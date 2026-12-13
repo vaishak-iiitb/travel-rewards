@@ -19,3 +19,5 @@ ops/keys/
 
 # S26 load-test working data (test users) and raw k6 outputs
 load-tests/.data/
+# scripts/services.sh (make run): service logs and PIDs
+.run/

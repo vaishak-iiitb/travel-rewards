@@ -1,4 +1,4 @@
-# S24: scrapes the three services running on the host (make obs-up; services via java -jar or mvn spring-boot:run).
+# S24: scrapes the three services running on the host (make obs-up; services via make run or java -jar).
 global:
   scrape_interval: 5s          # short for local demos; 15-30s is typical in production
   evaluation_interval: 15s

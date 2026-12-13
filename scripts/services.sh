@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# Start or stop the three service jars in the background (S26 load tests, CI smoke).
+# Start or stop the three service jars in the background (make run/stop, S26 load tests, CI smoke).
 #   scripts/services.sh start   # needs make up, make keys, make build
 #   scripts/services.sh stop    # stops only the PIDs this script started
-# SPRING_PROFILES_ACTIVE defaults to loadtest (raised rate limits). Extra args per service:
+# Logs and PID files in .run/ (gitignored). SPRING_PROFILES_ACTIVE defaults to loadtest (raised rate
+# limits); make run passes the default profile. Extra args per service:
 #   REWARDS_ARGS, BOOKING_ARGS, PAYMENT_ARGS (e.g. BOOKING_ARGS=--booking.search.cache-enabled=false)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-RUN=load-tests/.data/run
+RUN=.run
 mkdir -p "$RUN"
 export AUTH_KEYS_DIR=${AUTH_KEYS_DIR:-$PWD/ops/keys}
 export SPRING_PROFILES_ACTIVE=${SPRING_PROFILES_ACTIVE:-loadtest}

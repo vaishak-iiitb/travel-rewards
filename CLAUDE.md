@@ -34,7 +34,8 @@ mvn -pl rewards-service -am test -Dtest=TxnTransitionsTest -Dsurefire.failIfNoSp
 mvn -pl rewards-service -am test -Dtest='<TestClass>#<method>' -Dsurefire.failIfNoSpecifiedTests=false
 
 # Run a service (needs make up)
-cd rewards-service && mvn spring-boot:run      # :8081; booking-service :8082, payment-simulator :8083
+make run / make stop   # after make build + make keys: the 3 jars in the background (rewards :8081, booking :8082, payment :8083), logs in .run/
+# `cd rewards-service && mvn spring-boot:run` only works after `mvn -q install -DskipTests` (sibling SNAPSHOTs are not in ~/.m2)
 # After make build: publish card-txn events / replay the DLQ (then exits)
 make simulate ARGS="--count=500 --duplicate-pct=0.1 --seed=42"
 make replay-dlq

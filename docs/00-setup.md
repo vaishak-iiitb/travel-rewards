@@ -19,7 +19,8 @@ git init && git add -A && git commit -m "S1: skeleton" && git tag session-01
 ```bash
 make up                       # infra
 make verify                   # build + 6 smoke tests
-cd rewards-service && mvn spring-boot:run     # then: curl localhost:8081/actuator/health
+make keys && make build && make run   # the 3 services in the background; then: curl localhost:8081/actuator/health
+# (mvn spring-boot:run inside a module needs `mvn -q install -DskipTests` first: the sibling modules are not in ~/.m2)
 ```
 Kafka UI: http://localhost:8090
 

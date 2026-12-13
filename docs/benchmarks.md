@@ -24,7 +24,7 @@ The rate limits were raised because all load comes from 127.0.0.1 and a few user
 ## How to reproduce
 ```bash
 make up && make keys && make build
-scripts/services.sh start                      # the 3 jars, profile loadtest; logs in load-tests/.data/run/
+scripts/services.sh start                      # the 3 jars, profile loadtest; logs in .run/
 USERS=100 TXNS_PER_USER=30 scripts/loadtest-prepare.sh   # test users with coins -> load-tests/.data/users.json
 # warm-up before each measured run (JIT):
 k6 run -q -e SCENARIO=constant -e RATE=50 -e DURATION=20s load-tests/search.js

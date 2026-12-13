@@ -49,4 +49,4 @@ jobs:
         if: failure()
         with:
           name: service-logs
-          path: load-tests/.data/run/*.log
+          path: .run/*.log
