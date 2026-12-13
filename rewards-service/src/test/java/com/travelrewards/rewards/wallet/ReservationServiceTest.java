@@ -484,4 +484,90 @@ class ReservationServiceTest {
         assertThat(walletService.walletOf(userId).available()).isEqualTo(100_000);
         assertThat(walletService.walletOf(userId).reserved()).isZero();
     }
+
+    // --- refunds (S27 cancellation) ---
+
+    private long ledgerBalance(UUID userId) {
+        return jdbcClient.sql("""
+                SELECT COALESCE(SUM(CASE e.direction WHEN 'CREDIT' THEN e.amount ELSE -e.amount END), 0)
+                FROM ledger_entries e JOIN ledger_accounts a ON a.id = e.account_id WHERE a.code = :code
+                """).param("code", "USER:" + userId + ":COINS").query(Long.class).single();
+    }
+
+    @Test
+    void refundGivesACommittedRedemptionBackToTheExactLotsItCameFrom() {
+        UUID userId = TestUsers.insert(jdbcClient);
+        walletService.credit(userId, 100, CLOCK.instant().plus(10, ChronoUnit.DAYS), "EARN", "lot-soon-" + UUID.randomUUID());
+        walletService.credit(userId, 100, CLOCK.instant().plus(400, ChronoUnit.DAYS), "EARN", "lot-later-" + UUID.randomUUID());
+        String ref = "booking-refund-" + UUID.randomUUID();
+        CoinReservation r = reservationService.reserve(userId, 150, ref, FAR_EXPIRY);
+        reservationService.commit(r.id());
+        assertThat(ledgerBalance(userId)).isEqualTo(50);
+
+        ReservationService.RefundResult first = reservationService.refundByBookingRef(ref);
+        ReservationService.RefundResult again = reservationService.refundByBookingRef(ref); // retried saga step
+
+        assertThat(first.outcome()).isEqualTo(ReservationService.RefundOutcome.REFUNDED);
+        assertThat(again.outcome()).isEqualTo(ReservationService.RefundOutcome.ALREADY_REFUNDED);
+        assertThat(reservationService.find(r.id()).status()).isEqualTo(ReservationStatus.REFUNDED);
+        Wallet wallet = walletService.walletOf(userId);
+        assertThat(wallet.available()).isEqualTo(200);
+        assertThat(wallet.reserved()).isZero();
+        assertThat(coinLotRepository.sumRemaining(userId)).isEqualTo(200);
+        assertThat(ledgerBalance(userId)).isEqualTo(200);
+        assertThat(jdbcClient.sql("SELECT COUNT(*)::int FROM ledger_journals WHERE source_type = 'REDEEM_REFUND' AND source_id = :r")
+                .param("r", ref).query(Integer.class).single()).isEqualTo(1);
+    }
+
+    @Test
+    void onlyACommittedReservationCanBeRefunded() {
+        UUID userId = newFundedUser(500);
+        String reserved = "booking-refund-res-" + UUID.randomUUID();
+        reservationService.reserve(userId, 100, reserved, FAR_EXPIRY);
+        String released = "booking-refund-rel-" + UUID.randomUUID();
+        reservationService.release(reservationService.reserve(userId, 100, released, FAR_EXPIRY).id());
+
+        assertThatThrownBy(() -> reservationService.refundByBookingRef(reserved))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("RESERVED");
+        assertThatThrownBy(() -> reservationService.refundByBookingRef(released))
+                .isInstanceOf(ConflictException.class).hasMessageContaining("RELEASED");
+        assertThatThrownBy(() -> reservationService.refundByBookingRef("booking-never-" + UUID.randomUUID()))
+                .isInstanceOf(com.travelrewards.commons.error.NotFoundException.class);
+        assertThat(walletService.walletOf(userId).available()).isEqualTo(400);
+        assertThat(walletService.walletOf(userId).reserved()).isEqualTo(100);
+    }
+
+    /**
+     * Two refunds of one booking racing (a saga step re-run after a lost lease), 100 times: the
+     * coins come back once, and the loser answers ALREADY_REFUNDED. Break-it: without the booking_ref
+     * and wallet locks the loser decides on a stale read and fails with "is COMMITTED, cannot refund";
+     * the COMMITTED -> REFUNDED guard (and behind it the ledger's unique source key) still stops a
+     * second credit.
+     */
+    @Test
+    void racingRefundsGiveTheCoinsBackOnce() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            for (int i = 0; i < 100; i++) {
+                UUID userId = newFundedUser(10);
+                String ref = "refund-race-" + UUID.randomUUID();
+                reservationService.commit(reservationService.reserve(userId, 10, ref, FAR_EXPIRY).id());
+                CyclicBarrier barrier = new CyclicBarrier(2);
+                List<Future<ReservationService.RefundOutcome>> both = List.of(
+                        pool.submit(() -> { barrier.await(10, TimeUnit.SECONDS); return reservationService.refundByBookingRef(ref).outcome(); }),
+                        pool.submit(() -> { barrier.await(10, TimeUnit.SECONDS); return reservationService.refundByBookingRef(ref).outcome(); }));
+                List<ReservationService.RefundOutcome> outcomes = new java.util.ArrayList<>();
+                for (Future<ReservationService.RefundOutcome> f : both) {
+                    outcomes.add(f.get(10, TimeUnit.SECONDS));
+                }
+                assertThat(outcomes).as("iteration %d", i).containsExactlyInAnyOrder(
+                        ReservationService.RefundOutcome.REFUNDED, ReservationService.RefundOutcome.ALREADY_REFUNDED);
+                assertThat(walletService.walletOf(userId).available()).as("iteration %d", i).isEqualTo(10);
+                assertThat(ledgerBalance(userId)).as("iteration %d", i).isEqualTo(10);
+                assertThat(coinLotRepository.sumRemaining(userId)).as("iteration %d", i).isEqualTo(10);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+    }
 }

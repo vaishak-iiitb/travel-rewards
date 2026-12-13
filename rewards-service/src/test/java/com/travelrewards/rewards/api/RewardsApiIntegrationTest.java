@@ -299,6 +299,29 @@ class RewardsApiIntegrationTest {
     }
 
     @Test
+    void refundByBookingRefGivesCommittedCoinsBackOnce() throws Exception {
+        User u = newUser();
+        wallets.credit(u.id, 100, START.plus(Duration.ofDays(300)), "EARN", "seed-" + UUID.randomUUID());
+        String svc = serviceToken(List.of("rewards:reserve"));
+        String ref = ref();
+        String id = body(post("/internal/reservations", reserveBody(u.id, 30, ref), svc, key())).get("reservation_id").asText();
+        assertProblem(post("/internal/reservations/refund-by-booking-ref", Map.of("booking_ref", ref), svc, key()),
+                HttpStatus.CONFLICT, "RESERVATION_NOT_REFUNDABLE");
+        assertThat(post("/internal/reservations/" + id + "/commit", null, svc, key()).getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(body(get("/api/wallet", u.token)).get("available").asLong()).isEqualTo(70);
+
+        ResponseEntity<String> refunded = post("/internal/reservations/refund-by-booking-ref", Map.of("booking_ref", ref), svc, key());
+        assertThat(refunded.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(body(refunded).get("outcome").asText()).isEqualTo("REFUNDED");
+        assertThat(body(refunded).at("/reservation/status").asText()).isEqualTo("REFUNDED");
+        assertThat(body(post("/internal/reservations/refund-by-booking-ref", Map.of("booking_ref", ref), svc, key()))
+                .get("outcome").asText()).isEqualTo("ALREADY_REFUNDED");
+        assertThat(body(get("/api/wallet", u.token)).get("available").asLong()).isEqualTo(100);
+        assertProblem(post("/internal/reservations/refund-by-booking-ref", Map.of("booking_ref", ref()), svc, key()),
+                HttpStatus.NOT_FOUND, "RESERVATION_NOT_FOUND");
+    }
+
+    @Test
     void aRetriedReserveReplaysTheFirstAnswerAndReservesOnce() throws Exception {
         User u = newUser();
         wallets.credit(u.id, 100, START.plus(Duration.ofDays(300)), "EARN", "seed-" + UUID.randomUUID());

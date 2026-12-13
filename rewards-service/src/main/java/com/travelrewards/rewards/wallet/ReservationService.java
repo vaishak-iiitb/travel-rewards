@@ -2,6 +2,7 @@ package com.travelrewards.rewards.wallet;
 
 import com.travelrewards.commons.error.ConflictException;
 import com.travelrewards.commons.error.InsufficientBalanceException;
+import com.travelrewards.commons.error.NotFoundException;
 import com.travelrewards.commons.id.Ids;
 import com.travelrewards.rewards.ledger.AccountType;
 import com.travelrewards.rewards.ledger.Entry;
@@ -206,6 +207,53 @@ public class ReservationService {
                 outcome = ReleaseByRefOutcome.ALREADY_RELEASED;
             }
             return new ReleaseByRefResult(outcome, Optional.of(reservationRepository.find(id)));
+        });
+    }
+
+    public enum RefundOutcome {
+        /** A COMMITTED reservation was refunded now; its coins are back in their lots. */
+        REFUNDED,
+        /** It was already REFUNDED: nothing to do. */
+        ALREADY_REFUNDED
+    }
+
+    public record RefundResult(RefundOutcome outcome, CoinReservation reservation) {}
+
+    /**
+     * Cancellation of a confirmed booking (S27): gives back the coins of a COMMITTED reservation.
+     * One transaction, under the booking_ref lock and then the wallet lock (the usual order):
+     * COMMITTED -> REFUNDED, a REDEEM_REFUND journal (debit SYS:REDEEMED, credit the user; keyed by
+     * booking_ref, so the ledger refuses a second one too), the exact lots the reservation consumed
+     * restored, and the coins back in "available". A lot that expired meanwhile gets its coins back
+     * and the next expiry run takes them: refunded coins keep their original expiry.
+     *
+     * <p>Idempotent: a REFUNDED reservation answers ALREADY_REFUNDED. 404 RESERVATION_NOT_FOUND if
+     * nothing was ever reserved for the ref; 409 RESERVATION_NOT_REFUNDABLE unless it is COMMITTED.
+     */
+    public RefundResult refundByBookingRef(String bookingRef) {
+        return transactionTemplate.execute(status -> {
+            reservationRepository.lockBookingRef(bookingRef);
+            CoinReservation found = reservationRepository.findOptionalByBookingRef(bookingRef)
+                    .orElseThrow(() -> new NotFoundException("RESERVATION_NOT_FOUND", "No reservation for booking_ref " + bookingRef));
+            CoinReservation reservation = lockedReservation(found.id());
+            if (reservation.status() == ReservationStatus.REFUNDED) {
+                return new RefundResult(RefundOutcome.ALREADY_REFUNDED, reservation);
+            }
+            if (reservation.status() != ReservationStatus.COMMITTED
+                    || !reservationRepository.transitionStatus(reservation.id(), ReservationStatus.COMMITTED, ReservationStatus.REFUNDED)) {
+                throw new ConflictException("RESERVATION_NOT_REFUNDABLE",
+                        "Reservation for booking_ref %s is %s, cannot refund".formatted(bookingRef, reservation.status()));
+            }
+            LedgerAccount userAccount = ledgerAccountRepository.userCoinsAccount(reservation.userId());
+            LedgerAccount redeemedAccount = ledgerAccountRepository.systemAccount(REDEEMED_ACCOUNT_CODE, AccountType.CONTRA);
+            ledgerService.post(new Journal("REDEEM_REFUND", bookingRef, List.of(
+                    Entry.debit(redeemedAccount.id(), reservation.amount()),
+                    Entry.credit(userAccount.id(), reservation.amount()))));
+            for (CoinLotAllocation allocation : allocationRepository.forReservation(reservation.id())) {
+                coinLotRepository.incrementRemaining(allocation.lotId(), allocation.amount());
+            }
+            walletRepository.incrementAvailable(reservation.userId(), reservation.amount());
+            return new RefundResult(RefundOutcome.REFUNDED, reservationRepository.find(reservation.id()));
         });
     }
 

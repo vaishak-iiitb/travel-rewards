@@ -142,6 +142,20 @@ public class InternalReservationController {
         });
     }
 
+    public record RefundByRefView(String bookingRef, String outcome, ReservationView reservation) {}
+
+    @PostMapping("/refund-by-booking-ref")
+    @Operation(summary = "Give back the coins of a committed reservation (booking cancelled)", description = "outcome: "
+            + "REFUNDED or ALREADY_REFUNDED. 404 RESERVATION_NOT_FOUND; 409 RESERVATION_NOT_REFUNDABLE unless it was committed.")
+    public ResponseEntity<String> refundByBookingRef(
+            @Parameter(required = true) @RequestHeader(name = IdempotentExecutor.HEADER, required = false) String key,
+            @Valid @RequestBody ReleaseByRefRequest request, @AuthenticationPrincipal Jwt caller) {
+        return idempotent.execute(scope(caller), key, Map.of("op", "refund-by-ref", "body", request), () -> {
+            ReservationService.RefundResult r = reservations.refundByBookingRef(request.bookingRef());
+            return ResponseEntity.ok(new RefundByRefView(request.bookingRef(), r.outcome().name(), ReservationView.of(r.reservation())));
+        });
+    }
+
     @GetMapping("/{id}")
     @Operation(summary = "Read a reservation", description = "Lets the saga find out what happened after a timeout.")
     public ReservationView get(@PathVariable UUID id) {
