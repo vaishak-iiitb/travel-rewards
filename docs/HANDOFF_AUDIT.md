@@ -44,7 +44,7 @@ Branch: `handoff/s10-onward`, cut from `main` at `a57fcb0` (tag `session-09`).
 | S10-S35 | MISSING | No Kafka consumer, publisher, jobs, auth, APIs, booking domain, saga, e2e, observability, load tests, client or final docs |
 
 Not tied to one session:
-- ADR files exist for 01, 02 and 28-31 only. The build plan required only those at S1. The rest (03-27) are due by S32. I will write each ADR when its session first relies on it.
+- ADR files exist for 01, 02 and 28-31 only. The build plan required only those at S1. The rest (03-27) are due by S32. I will write each ADR when its session first relies on it. **Resolved at S32: all 31 ADR files exist.**
 - `.gitignore` doesn't cover key material. This will be fixed in S12, before any key handling exists.
 
 ## Discrepancies between STATE.md and reality (fixed in STATE.md)
@@ -91,6 +91,7 @@ Follows the plan's order, with the MVP cut line from HANDOFF 5.1:
 | S24 | `session-24` | Prometheus endpoint + histograms in all services, booking/rewards/payment business metrics (saga step timer, stuck/in-flight/outbox gauges, wallet lock wait, payment operations after commit), JSON logs with correlation/user/saga/booking MDC, PII-not-logged tests + redacted request records, Prometheus alerts + 2 provisioned Grafana dashboards (validated live). Deviation: Boot structured logging (ADR-24 file) |
 | S25 | `session-25` | Redis Lua token bucket in commons (atomic, injected clock, policy per rule), per-service rules (login/register per IP fail closed; rest fail open), 429 + Retry-After / 503, security headers, ArchUnit rules in 4 modules (found + fixed a booking package cycle, `d57b95d`), OWASP dependency-check profile + scheduled CI job (not run locally: NVD), Nginx edge (validated live; fixed an X-Forwarded-For spoof found in the check). Deviation: ArchUnit core instead of its JUnit engine (ADR-25 file); ADR-22 file |
 | S26 | `session-26` | k6 search + create-booking scripts (smoke/constant/ramp/spike/soak, open model), service/prepare/saga-latency/spend-bench scripts, loadtest profile, cache on/off switch, CI load-smoke job (not yet run on GitHub). Measured on the M1 (benchmarks.md): cache cuts booking_db commits 78x at 1000/s; booking saga saturates between 40 and 60/s and degrades past it (serial recovery runner); spend 328 events/s; invariants held after ~24k bookings. Soak inconclusive (swap). Deviation: spend producer is the simulator, not k6 (no Kafka in stock k6) |
+| S32 | `session-32` | README rewritten (invariants, quick start, measured results, limitations), architecture.md (Mermaid), ADR files 03-11 and 27 (all 31 now exist), runbook per alert, repo-structure, API index, glossary. Fresh-clone check found the broken `mvn spring-boot:run` quick start -> fix `f2d107e` (make run). During the check, `docker compose down -v` in the clone deleted the shared local pgdata volume (compose name is pinned; local generated data only); the demo was re-verified on the empty volume |
 
 ## Blockers
 None.

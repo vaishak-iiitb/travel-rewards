@@ -9,6 +9,7 @@ Simulated travel-card platform: card spend -> reward coins -> flight booking pai
 - `docs/STATE.md`: what code exists right now (classes, signatures, migrations, topics, test counts, known issues). Read it before you write code, and check its claims against the code. Don't invent classes it doesn't list.
 - `docs/BUILD_PLAN.md`: the work is built in numbered sessions (S1-S35). Each session has a goal, deliverables, tests and notes. Also read the "S<NN> contract" notes in STATE.md.
 - `docs/blueprint.md`: requirements, invariants, ADR-01..31, diagrams and DDL. It ends at section 5.7; sections 6-22 never existed. If documents conflict, precedence is blueprint invariants/ADRs > BUILD_PLAN > HANDOFF. To deviate from an ADR, write a new ADR file.
+- `docs/architecture.md` (diagrams), `docs/runbook.md` (alerts and procedures), `docs/benchmarks.md` (measured numbers only).
 - `docs/adr/`: ADR files. `docs/notes/`: one design note per session, each with a "Design choices and trade-offs" section.
 
 ## Session protocol

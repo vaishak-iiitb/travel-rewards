@@ -1,4 +1,4 @@
-# STATE.md (after S26)
+# STATE.md (after S32)
 
 Docs: docs/blueprint.md (architecture/ADRs/DDL), docs/BUILD_PLAN.md (sessions), docs/HANDOFF.md (brief), docs/HANDOFF_AUDIT.md (audit).
 
@@ -183,6 +183,9 @@ Edge: ops/nginx/nginx.conf (`make edge-up`, compose profile edge, :8080 -> host 
 ## Load tests (S26; docs/benchmarks.md, docs/notes/performance.md)
 load-tests/ k6: search.js, create-booking.js (POLL=0 = POST only), lib/common.js (SCENARIO smoke|constant|ramp|spike|soak, RATE, open-model executors; smoke = behaviour thresholds only). scripts/: services.sh start|stop (3 jars, profile `loadtest` = raised rate limits, own PIDs and logs in .run/; `make run`/`make stop` = same with the default profile), loadtest-prepare.sh (USERS with coins -> load-tests/.data/users.json, gitignored), saga-latency.sh (server-side saga percentiles), bench-spend.sh (simulator -> processed_messages rate). booking `booking.search.cache-enabled` (default true). CI job load-smoke (k6 smoke vs real jars; not yet run on GitHub).
 Measured 2026-12-13 (M1 8 GiB, everything on one machine, swapping): search p95 2.5-3 ms up to 2000/s, cache on vs off at 1000/s = 765 vs 59,792 booking_db commits, Postgres CPU 1% vs 14%; bookings fine to 40/s (accept p95 31 ms, saga p95 178 ms server-side), saturate between 40 and 60/s and degrade (19-22 sagas/s at 60/s offered: overflow goes to the serial recovery runner); spend consumer 328 events/s. Invariants held after ~24k bookings.
+
+## Docs (S32)
+README (pitch, invariants table, quick start with make run, measured results, limitations), docs/architecture.md (Mermaid), docs/adr/ADR-01..31 complete, docs/runbook.md (per alert, SQL checked against live schemas), docs/repo-structure.md, docs/api/README.md (index), docs/glossary.md. Fresh-clone check -> fix f2d107e (make run/stop). docker-compose pins `name: travel-rewards`: a clone shares the containers and the pgdata volume.
 
 ## e2e-tests (S23; Maven profile `e2e`, not in the default build)
 `make e2e` = make build + `mvn -B -Pe2e -pl e2e-tests test`. No dependency on project modules (HTTP + JDBC only).
