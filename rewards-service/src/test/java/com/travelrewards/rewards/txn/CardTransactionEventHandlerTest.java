@@ -313,6 +313,28 @@ class CardTransactionEventHandlerTest {
         assertThat(outboxJson(p.userId())).hasSize(1);
     }
 
+    /**
+     * Retention: once the dedupe row is purged, a very late redelivery of the same event is still refused,
+     * by the transaction state machine, so processed_messages can be cleaned up safely.
+     */
+    @Test
+    void aRedeliveryAfterItsDedupeRowWasPurgedStillNeverDoubleCredits() {
+        CardTransactionPayload p = payload("AIRLINE", 20_000);
+        handler.handle(env(CardTransactionEventTypes.AUTHORIZED, p));
+        EventEnvelope<CardTransactionPayload> cleared = env(CardTransactionEventTypes.CLEARED, p);
+        handler.handle(cleared);
+        int purged = new com.travelrewards.commons.outbox.ProcessedMessageRepository(jdbc)
+                .deleteProcessedBefore(java.time.Instant.parse("2999-01-01T00:00:00Z"));
+        assertThat(purged).isGreaterThanOrEqualTo(2);
+
+        HandlingOutcome late = handler.handle(cleared);
+
+        assertThat(late.result()).isEqualTo(TransitionResult.DUPLICATE);
+        assertThat(walletService.walletOf(p.userId()).available()).isEqualTo(10);
+        assertThat(earnDecisionCount(p.externalTxnId())).isEqualTo(1);
+        assertThat(outboxJson(p.userId())).hasSize(1);
+    }
+
     @Test
     void duplicateClearedWithADifferentEventIdNeverDoubleCredits() {
         CardTransactionPayload p = payload("AIRLINE", 20_000);

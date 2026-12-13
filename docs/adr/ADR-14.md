@@ -5,3 +5,5 @@
 **Chosen over:** an in-memory or Redis seen-set, Kafka exactly-once (which covers Kafka to Kafka only), Spring `@RetryableTopic`.
 
 **When the alternative wins:** `@RetryableTopic` wins for purely exception-driven retries with default topic names. Blocking retries win when strict per-key order matters more than throughput and nothing like a state machine can absorb reordering.
+
+**Addendum (retention):** `processed_messages` rows older than 30 days are purged nightly (rewards, 04:00 UTC). The window outlives Kafka retention plus DLQ replay. A redelivery after the purge is still refused by the business-key layer named above (see `docs/notes/consumer-reliability.md`).

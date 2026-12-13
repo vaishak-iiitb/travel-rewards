@@ -73,3 +73,14 @@ If the broker rejects the copy to a retry topic or the DLQ, the listener throws 
 | Retry topics | Blocking retries on the main partition | Blocking keeps strict order but one bad record stalls a whole partition. It wins when strict per-key order matters more than throughput and a state machine can't absorb reordering |
 | Kafka transactions (`read_committed` + transactional producer) | — | They only cover Kafka→Kafka. Our side effect is in Postgres, so the DB transaction plus dedupe is what makes the effect happen exactly once |
 | Snapshot-based DLQ replay | Replay "until empty" | A record that fails again would loop forever |
+
+## Addendum: dedupe retention (after S35)
+`processed_messages` used to grow forever. Rewards now deletes rows older than 30 days, nightly at 04:00 UTC, 1,000 per DELETE, using an index on `processed_at`.
+- **Why 30 days.** A redelivery cannot arrive later than Kafka's retention (7 days by default) plus however long a DLQ record waits for `make replay-dlq`. Thirty days covers both, with room to spare.
+- **Why it's safe even past that.** The dedupe row is the fast first check, not the only one:
+  - a very late redelivery of a CLEARED event finds the transaction already CLEARED, and the state machine answers DUPLICATE;
+  - the ledger's `UNIQUE (source_type, source_id)` backs that up.
+
+  `aRedeliveryAfterItsDedupeRowWasPurgedStillNeverDoubleCredits` purges the row and redelivers: the result is DUPLICATE, one credit, and one outbox event.
+- **Break-it.** Without the cutoff filter in the purge, a recent row was deleted too, and its duplicate was treated as new.
+

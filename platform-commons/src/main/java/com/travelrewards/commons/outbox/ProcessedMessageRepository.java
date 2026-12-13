@@ -35,4 +35,27 @@ public class ProcessedMessageRepository {
                 .update();
         return rows == 1;
     }
+
+    /**
+     * Retention: deletes dedupe rows recorded before {@code cutoff}, 1,000 per statement. Keep them longer
+     * than any redelivery can arrive (Kafka retention plus DLQ replay). After that, a very late
+     * redelivery is still refused by the business keys (the transaction state machine and the ledger's
+     * UNIQUE (source_type, source_id)); this table is the fast, first line, not the only one.
+     *
+     * @return rows deleted
+     */
+    public int deleteProcessedBefore(java.time.Instant cutoff) {
+        int total = 0;
+        int n;
+        do {
+            n = jdbcClient.sql("""
+                    DELETE FROM processed_messages WHERE (consumer, message_id) IN (
+                        SELECT consumer, message_id FROM processed_messages WHERE processed_at < :cutoff LIMIT 1000)
+                    """)
+                    .param("cutoff", java.sql.Timestamp.from(cutoff))
+                    .update();
+            total += n;
+        } while (n == 1000);
+        return total;
+    }
 }

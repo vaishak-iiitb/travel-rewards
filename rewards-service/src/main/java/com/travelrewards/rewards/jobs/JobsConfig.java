@@ -63,9 +63,28 @@ public class JobsConfig {
     static class Scheduling {
 
         private final com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyCleanup;
+        private final com.travelrewards.commons.outbox.ProcessedMessageRepository processedMessages;
+        private final java.time.Clock clock;
+        private final java.time.Duration processedRetention;
 
-        Scheduling(com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyCleanup) {
+        Scheduling(com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyCleanup,
+                   com.travelrewards.commons.outbox.ProcessedMessageRepository processedMessages, java.time.Clock clock,
+                   @org.springframework.beans.factory.annotation.Value("${rewards.jobs.processed-messages-retention:30d}") java.time.Duration processedRetention) {
             this.idempotencyCleanup = idempotencyCleanup;
+            this.processedMessages = processedMessages;
+            this.clock = clock;
+            this.processedRetention = processedRetention;
+        }
+
+        /** Consumer dedupe rows older than the retention (default 30 d, well past Kafka's 7 d retention and DLQ replay). */
+        @org.springframework.scheduling.annotation.Scheduled(cron = "${rewards.jobs.processed-messages-cleanup-cron:0 0 4 * * *}", zone = "UTC")
+        void purgeProcessedMessages() {
+            try {
+                int n = processedMessages.deleteProcessedBefore(clock.instant().minus(processedRetention));
+                org.slf4j.LoggerFactory.getLogger(JobsConfig.class).info("processed_messages cleanup deleted {} row(s) older than {}", n, processedRetention);
+            } catch (RuntimeException e) {
+                org.slf4j.LoggerFactory.getLogger(JobsConfig.class).warn("processed_messages cleanup failed; next run retries: {}", e.toString());
+            }
         }
 
         @org.springframework.scheduling.annotation.Scheduled(cron = "${idempotency.cleanup-cron:0 45 3 * * *}", zone = "UTC")
