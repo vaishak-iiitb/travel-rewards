@@ -111,8 +111,20 @@ All bookings were confirmed, with 0 errors, 0 unfinished and 0 dropped iteration
 
   The remaining non-matches were the two `demo-booking-*` reservations from `scripts/demo-rewards.sh` and one authorization from the S14 manual payment demo. Neither involves a booking.
 
-**What would raise the ceiling (not done; each needs its own measurement):**
-- a parallel recovery runner, for example N workers claiming with `SKIP LOCKED`, so the overflow path is not serial;
+**Parallel recovery runner (measured 2026-12-13, after S35).** `booking.saga.runner-threads` drives one run's due sagas on N workers instead of one at a time. The claim (version plus lease) still lets only one worker per saga through. Same machine and setup as above, with fresh test users. Each row is 60/s offered for 40 s with `POLL=0` and kick-off 4, run back to back, waiting until every saga had ended. Sagas per second is bookings divided by (last saga end minus first booking accepted). The machine was swapping (4.6-5.1 GB of swap in use).
+
+| Runner | Bookings | Sagas finished per second | Saga duration (server) p50 / p95 | Accept p95 (k6) |
+|---|---|---|---|---|
+| 1 thread (the old serial loop) | 2,400 confirmed | 21.7 | 13.6 s / 69.9 s | 617 ms |
+| 4 threads (new default) | 2,397 confirmed | 29.9 | 23.5 s / 40.6 s | 1.05 s |
+| 8 threads | 2,385 confirmed | 32.9 | 15.2 s / 31.4 s | 1.33 s |
+| 1 thread, repeat | 2,400 confirmed | 23.7 | 11.5 s / 60.3 s | 295 ms |
+
+An earlier session the same day measured 4 threads at 31.9 and 31.6 sagas/s. A serial run in that session gave 7.4/s on a heavily swapping machine; it is not shown because the clean repeat above did not reproduce it.
+
+**What this shows:** parallel recovery raises overflow throughput by about 30-50% and roughly halves the saga p95. Going from 4 to 8 threads adds little, because the booking Hikari pool of 10 is the next limit. The cost is visible in the accept p95: the runner's workers now compete with the HTTP threads for the same 10 connections. The default is therefore 4, not 8, and the pool size is the next thing to measure.
+
+**What would raise the ceiling further (not done; each needs its own measurement):**
 - a larger booking Hikari pool, sized with the formula in docs/notes/performance.md;
 - fewer transactions per step, by merging claim and record where the step allows it;
 - running the generator on another machine.

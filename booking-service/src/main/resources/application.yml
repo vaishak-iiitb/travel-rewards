@@ -49,6 +49,7 @@ booking:
     extend-hold-by: 5m       # before authorizing, up to the hold's hard cap
     run-interval: 1s         # recovery runner tick
     run-batch: 50
+    runner-threads: 4        # recovery runner workers (1 = serial); see docs/benchmarks.md
     max-steps-per-run: 20
     stuck-after: 15m         # booking.saga.stuck counts unfinished sagas older than this
     kickoff-enabled: true    # start the saga right after the 202 instead of on the next tick

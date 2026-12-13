@@ -78,15 +78,15 @@ Real payments, cards, airlines or GDS. Multi-currency. A UI: the Flutter client 
 
 ## Known limitations
 - **Saga throughput past saturation:**
-  - What happens: sagas that overflow the 4-thread kick-off pool's queue fall back to a recovery runner that processes them one at a time.
-  - Measured: 60 bookings/s offered completed only about 20/s.
-  - Fix: parallel runner workers, then measure again.
+  - What happens: past about 40 bookings/s, sagas queue behind booking's 10-connection pool.
+  - Measured: at 60 bookings/s offered, about 22 sagas/s completed with the old serial recovery runner and about 30-33/s with the parallel runner (4-8 workers). More workers raise the 202's p95, because they share the pool.
+  - Next: size the connection pool, then measure again.
 - **Delivery is at-least-once.** Exactly-once *effect* comes from idempotent consumers; `booking.events.v1` consumers must dedupe by `event_id`.
 - **After the pivot, a saga can need a human:** if rewards or payment are down longer than a reservation (1 h) or an authorization (7 days) lives, the saga retries and is flagged by `booking.saga.stuck` ([docs/runbook.md](docs/runbook.md)).
 - **Logout gaps:** a logged-out access token stays valid at booking-service for up to 15 minutes, because booking does not consult the denylist. The same happens at rewards while Redis is down.
 - **Rules:** rules load at startup (a change needs a restart), and they are judged by processing time, not by the event's timestamp.
 - **Retention:** idempotency keys are kept 7 days. A retry after that gets 409 at booking, and is treated as a new request at the internal rewards and payment APIs, which are idempotent by state.
-- **Payment simulator:** webhooks are unsigned; partial capture and refund are not supported.
+- **Payment simulator:** partial capture and refund are not supported. Webhooks are signed (HMAC-SHA256 with a timestamp) when `PAYMENT_WEBHOOK_SECRET` is set, but nothing in this repo receives them yet.
 - **Rate limits:** they are fixed per rule, not adaptive load shedding.
 - **Scans and CI:** the OWASP dependency scan and the CI k6 smoke job have not yet run on GitHub.
 - **Untested:** soak results, virtual threads, and multiple instances per service.

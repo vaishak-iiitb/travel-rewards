@@ -382,6 +382,40 @@ class SagaOrchestratorTest {
         }
     }
 
+    /**
+     * With 4 workers the runner drives 4 due sagas at the same time: each one's first step waits until
+     * all 4 have reached it. Break-it: the serial runner (no pool) let only one in at a time, so every
+     * wait timed out.
+     */
+    @Test
+    void aRunnerWithWorkersDrivesDueSagasInParallelAndEachStepOnce() throws Exception {
+        List<Ids> mine = List.of(newSaga(0, 1000), newSaga(0, 1000), newSaga(0, 1000), newSaga(0, 1000));
+        java.util.concurrent.CountDownLatch together = new java.util.concurrent.CountDownLatch(4);
+        java.util.concurrent.atomic.AtomicInteger timedOut = new java.util.concurrent.atomic.AtomicInteger();
+        FakeStep hold = steps.get(BookingStep.HOLD_INVENTORY);
+        hold.onExecute = () -> {
+            together.countDown();
+            try {
+                if (!together.await(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                    timedOut.incrementAndGet();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+        try {
+            new SagaRunner(repo, orchestrator, CLOCK, pool).runDue(100, 20);
+        } finally {
+            pool.shutdownNow();
+        }
+        assertThat(timedOut.get()).as("all four were inside the step at once").isZero();
+        for (Ids ids : mine) {
+            assertThat(repo.find(ids.saga).orElseThrow().state()).isEqualTo(SagaState.CONFIRMED);
+            assertThat(log(ids.saga).stream().filter(l -> l.equals("FORWARD HOLD_INVENTORY SUCCEEDED")).count()).isEqualTo(1);
+        }
+    }
+
     // --- the database guards ---
 
     @Test

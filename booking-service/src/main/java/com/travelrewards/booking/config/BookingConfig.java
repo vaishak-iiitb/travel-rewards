@@ -177,8 +177,22 @@ public class BookingConfig {
                 meters, events);
     }
 
-    @Bean SagaRunner sagaRunner(SagaRepository sagas, SagaOrchestrator orchestrator, Clock clock) {
-        return new SagaRunner(sagas, orchestrator, clock);
+    /**
+     * The recovery runner's workers (booking.saga.runner-threads, default 4; 1 = the original serial
+     * loop). Bounded by the due batch (booking.saga.run-batch), so no queue limit is needed.
+     */
+    @Bean SagaRunner sagaRunner(SagaRepository sagas, SagaOrchestrator orchestrator, Clock clock,
+                                @Value("${booking.saga.runner-threads:4}") int threads) {
+        if (threads <= 1) {
+            return new SagaRunner(sagas, orchestrator, clock);
+        }
+        AtomicInteger n = new AtomicInteger();
+        java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(threads, r -> {
+            Thread t = new Thread(r, "saga-runner-" + n.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        });
+        return new SagaRunner(sagas, orchestrator, clock, workers);
     }
 
     /** Small and bounded: when it is full the recovery runner starts the saga instead (at most one tick later). */
