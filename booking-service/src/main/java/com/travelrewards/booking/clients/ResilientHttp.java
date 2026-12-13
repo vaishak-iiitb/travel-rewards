@@ -95,12 +95,25 @@ public class ResilientHttp {
     /** POST {@code path} with a JSON body and headers; {@code parse} turns a 2xx (or an {@code okStatuses} 4xx) body into T. */
     public <T> RemoteResult<T> post(String op, String path, Object body, Map<String, String> headers,
                                     Function<JsonNode, T> parse, int... okStatuses) {
-        java.util.concurrent.atomic.AtomicReference<RetryableFailure> lastFailure = new java.util.concurrent.atomic.AtomicReference<>();
-        Supplier<RemoteResult<T>> attempt = () -> once(lastFailure, () -> http.post().uri(path)
+        return call(op, () -> http.post().uri(path)
                 .contentType(MediaType.APPLICATION_JSON)
                 .headers(h -> headers.forEach(h::set))
                 .body(body == null ? Map.of() : body)
                 .retrieve().toEntity(String.class), parse, okStatuses);
+    }
+
+    /** GET {@code path}, through the same timeouts, retry, breaker and bulkhead as {@link #post}. */
+    public <T> RemoteResult<T> get(String op, String path, Map<String, String> headers,
+                                   Function<JsonNode, T> parse, int... okStatuses) {
+        return call(op, () -> http.get().uri(path)
+                .headers(h -> headers.forEach(h::set))
+                .retrieve().toEntity(String.class), parse, okStatuses);
+    }
+
+    private <T> RemoteResult<T> call(String op, Supplier<ResponseEntity<String>> request,
+                                     Function<JsonNode, T> parse, int... okStatuses) {
+        java.util.concurrent.atomic.AtomicReference<RetryableFailure> lastFailure = new java.util.concurrent.atomic.AtomicReference<>();
+        Supplier<RemoteResult<T>> attempt = () -> once(lastFailure, request, parse, okStatuses);
         Supplier<RemoteResult<T>> decorated = Retry.decorateSupplier(retry,
                 CircuitBreaker.decorateSupplier(breaker, Bulkhead.decorateSupplier(bulkhead, attempt)));
         RemoteResult<T> result;

@@ -57,6 +57,18 @@ class PaymentApiIntegrationTest {
     static final Instant START = Instant.parse("2026-06-15T10:00:00Z");
     static final MutableClock CLOCK = new MutableClock(START);
 
+    @Test
+    void aPaymentCanBeLookedUpByItsMerchantRefAndAnUnknownRefIs404() throws Exception {
+        String ref = ref();
+        String id = body(authorize(ref, 10_000, "tok_visa", key())).get("payment_id").asText();
+        ResponseEntity<String> found = http.exchange("/payments/by-reference/" + ref, HttpMethod.GET, new HttpEntity<>(headers(null)), String.class);
+        assertThat(found.getStatusCode().value()).isEqualTo(200);
+        assertThat(body(found).get("payment_id").asText()).isEqualTo(id);
+        assertThat(body(found).get("status").asText()).isEqualTo("AUTHORIZED");
+        assertThat(http.exchange("/payments/by-reference/" + ref(), HttpMethod.GET, new HttpEntity<>(headers(null)), String.class)
+                .getStatusCode().value()).isEqualTo(404);
+    }
+
     @TestConfiguration
     static class Config {
         @Bean

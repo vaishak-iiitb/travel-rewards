@@ -6,6 +6,7 @@ import com.travelrewards.commons.outbox.OutboxPublisher;
 import com.travelrewards.events.booking.BookingEventTypes;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
+import java.time.Duration;
 import javax.sql.DataSource;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.slf4j.Logger;
@@ -41,6 +42,9 @@ public class BookingJobs {
     private final com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyCleanup;
     private final com.travelrewards.commons.outbox.OutboxRepository outboxRepository;
     private final Clock clock;
+    private final PaymentReconciliation paymentReconciliation;
+    private final java.util.concurrent.atomic.AtomicInteger paymentMismatches = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicInteger paymentUnchecked = new java.util.concurrent.atomic.AtomicInteger();
 
     public BookingJobs(HoldService holds, MeterRegistry meters, JdbcClient jdbc, DataSource dataSource, Clock clock,
                        SagaRunner sagaRunner, KafkaTemplate<String, String> kafka,
@@ -49,7 +53,14 @@ public class BookingJobs {
                        @Value("${booking.saga.run-batch:50}") int sagaBatch,
                        @Value("${booking.saga.max-steps-per-run:20}") int sagaMaxSteps,
                        com.travelrewards.commons.idempotency.IdempotencyKeyCleanup idempotencyCleanup,
-                       com.travelrewards.commons.outbox.OutboxRepository outboxRepository) {
+                       com.travelrewards.commons.outbox.OutboxRepository outboxRepository,
+                       com.travelrewards.booking.clients.PaymentClient paymentClient,
+                       @Value("${booking.reconciliation.limit:10000}") int reconciliationLimit) {
+        this.paymentReconciliation = new PaymentReconciliation(jdbc, paymentClient, clock, reconciliationLimit);
+        io.micrometer.core.instrument.Gauge.builder("booking.reconciliation.payment_mismatches", paymentMismatches, java.util.concurrent.atomic.AtomicInteger::get)
+                .description("bookings whose payment state disagrees, at the last reconciliation").register(meters);
+        io.micrometer.core.instrument.Gauge.builder("booking.reconciliation.payment_unchecked", paymentUnchecked, java.util.concurrent.atomic.AtomicInteger::get)
+                .description("bookings the gateway could not be asked about, at the last reconciliation").register(meters);
         this.idempotencyCleanup = idempotencyCleanup;
         this.outboxRepository = outboxRepository;
         this.clock = clock;
@@ -106,6 +117,19 @@ public class BookingJobs {
             log.info("outbox cleanup deleted {} published row(s) older than 7 days", n);
         } catch (RuntimeException e) {
             log.warn("outbox cleanup failed; next run retries: {}", e.toString());
+        }
+    }
+
+    /** Report-only payment reconciliation over the last 25 h of ended bookings (overlapping runs on purpose). */
+    @Scheduled(cron = "${booking.reconciliation.cron:0 15 2 * * *}", zone = "UTC")
+    void reconcilePayments() {
+        try {
+            PaymentReconciliation.Report r = paymentReconciliation.run(Duration.ofHours(25), Duration.ofMinutes(5));
+            paymentMismatches.set(r.mismatches().size());
+            paymentUnchecked.set(r.unchecked());
+            log.info("payment reconciliation: {} checked, {} mismatches, {} unchecked", r.checked(), r.mismatches().size(), r.unchecked());
+        } catch (RuntimeException e) {
+            log.warn("payment reconciliation failed; next run retries: {}", e.toString());
         }
     }
 

@@ -62,6 +62,24 @@ SELECT SUM(amount) FROM coin_reservations WHERE user_id = :user AND status = 'RE
 2. `expired_unswept` alone (gauge `rewards.reconciliation.expired_unswept`) is not a mismatch. It counts coins the expiry job has not reached yet, and it clears on the next run.
 3. If the ledger is right and the cache is wrong, rebuild the cache from the ledger in one transaction under the wallet lock, with a write-up. If the ledger is wrong, post a balanced correcting journal with a `source_type` that names the incident. Never update or delete entries.
 
+## PaymentReconciliationMismatch: `max(booking_reconciliation_payment_mismatches) > 0`
+**Meaning:** at the last nightly run (02:15 UTC, `booking.reconciliation.cron`), a booking that ended in the last 25 h has a payment that disagrees with it:
+- a CONFIRMED booking whose payment is not CAPTURED;
+- a FAILED booking whose payment is still AUTHORIZED or CAPTURED (an orphan, invariant 5).
+
+The job is report-only; nothing has been changed.
+
+**Check:** the WARN lines `payment reconciliation: booking <id> is <status> but its payment is <status>`. Then:
+- `GET /payments/by-reference/<booking id>` on the payment simulator;
+- `SELECT * FROM saga_step_log WHERE saga_id = (SELECT id FROM saga_instances WHERE booking_id = '<id>') ORDER BY id;` in booking_db.
+
+**Act:**
+- **FAILED with AUTHORIZED:** void it (`POST /payments/void-by-reference` with a fresh Idempotency-Key). Compensation should have done this, so find out why it didn't.
+- **FAILED with CAPTURED:** refund it.
+- **CONFIRMED but not CAPTURED:** the saga should still be retrying capture (see SagaStuck).
+
+`booking_reconciliation_payment_unchecked > 0` means the gateway could not be asked; those bookings are looked at again on the next run. Separately, `payment_authorizations_expired_uncaptured > 0` counts authorizations that lapsed without a capture or void, whether or not a booking owns them.
+
 ## OutboxLagHigh: oldest unpublished outbox row older than 60 s
 
 **Meaning:** events are written but not reaching Kafka. The data is safe in the outbox table, but downstream consumers fall behind.

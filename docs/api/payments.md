@@ -55,3 +55,7 @@ A non-2xx response or a timeout is retried on the next poll (default every 500 m
 3. Then dedupe on `Webhook-Id`.
 
 `WebhookSignature.verify` in `platform-commons` does steps 1 and 2. Without a secret, webhooks are sent unsigned and the simulator logs a warning at startup (local dev only). The scheme follows the common gateway pattern; it is simulated and is not any real gateway's format.
+
+## Lookup by merchant reference
+`GET /payments/by-reference/{merchant_ref}` (same API key) returns the payment for that order as `PaymentView`, or 404 if none was ever created. `merchant_ref` is unique, so there is at most one. Booking's nightly payment reconciliation uses it.
+

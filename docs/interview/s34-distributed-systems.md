@@ -514,7 +514,7 @@ A **void** cancels an authorization before capture, and a **refund** returns cap
 - **Webhooks** go out from an outbox at least once, in order, with a `Webhook-Id` header, and are duplicated under chaos (`payment/webhook/WebhookSender`).
 - **The saga** authorizes before the pivot and captures after it. Compensation is `voidByReference(bookingId)`.
 - **Money** is a `long` number of paise everywhere (invariant 6).
-- **S26 cross-DB check:** 24,190 CONFIRMED bookings matched 24,190 CAPTURED payments exactly. One stray AUTHORIZED payment came from a *manual* S14 demo outside any saga, which is precisely what a payment reconciliation job would flag. No such job exists here; it is a known gap.
+- **S26 cross-DB check:** 24,190 CONFIRMED bookings matched 24,190 CAPTURED payments exactly. One stray AUTHORIZED payment came from a *manual* S14 demo outside any saga, which is precisely what payment reconciliation should flag. A report-only version now exists, added after S35: booking's nightly `PaymentReconciliation` checks ended cash bookings against the gateway, and payment exposes `payment.authorizations.expired_uncaptured` for authorizations that no booking owns.
 
 **4. Alternatives.**
 - **Direct sale (auth plus capture at once).** Wins for instant digital goods, but needs a refund, not a void, when a later step fails.

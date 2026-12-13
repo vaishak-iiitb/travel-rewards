@@ -208,7 +208,7 @@ Names in events-contract `CardTransactionTopics` (MAIN, RETRY_5S, RETRY_1M, DLQ)
 postgres:16 host 5433 (rewards_db, booking_db, payment_db); redis 6379; kafka (apache/kafka:3.9.0) localhost:9092 / kafka:19092; kafka-ui http://localhost:8090. Make targets: up, down, reset, logs, ps, build, test, verify, verify-env, simulate (ARGS="...", incl. --user-ids=<uuid>,...), replay-dlq, keys (scripts/gen-keys.sh -> ops/keys, gitignored), obs-up/down, edge-up/down, e2e. rewards-service env: DB_URL, DB_USER, DB_PASSWORD, KAFKA_BOOTSTRAP_SERVERS (default localhost:9092), REDIS_HOST/REDIS_PORT, AUTH_KEYS_DIR (default ops/keys), AUTH_DEV_GENERATE_KEYS (default false). JSON over HTTP is snake_case, nulls omitted.
 
 ## Tests (Maven's own "Tests run" line is the truth)
-Verified 2026-12-13 after S35 follow-ups, `mvn -B verify` green: platform-commons 99, events-contract 18, rewards-service 205, booking-service 152, payment-simulator 46, spend-simulator 14 = 534.
+Verified 2026-12-13 after S35 follow-ups, `mvn -B verify` green: platform-commons 99, events-contract 18, rewards-service 205, booking-service 155, payment-simulator 47, spend-simulator 14 = 538.
 S27 added: SlidingWindowLimiterTest 8, GlobalExceptionHandlerTest +1 (429), VelocityIntegrationTest 5. S26 added: SearchCacheSwitchTest 1.
 S25 added: RateLimiterTest 6, LoginRateLimitIntegrationTest 2, booking RateLimitIntegrationTest 4, ArchitectureTest 5+7+7+7.
 S21 added SagaStepsTest 10; S22 added SagaRecoveryTest 7; S23: e2e-tests 19 (separate, `make e2e`, not counted above); S24: ObservabilityIntegrationTest 3, AuthIntegrationTest +2, PaymentApiIntegrationTest +1 (crash before/after every forward step and compensation, post-pivot retries, expired reservation -> stuck, 20 concurrent runners). Fakes: saga/steps/FakeRewards, FakePayments.
@@ -237,6 +237,7 @@ S10 added: RetryRoutingTest 10, BackoffTest 5, CardTransactionProcessorTest 10, 
 - Flake seen once (2026-12-13): a Testcontainers Postgres connection failed during SSL setup at container start (OutboxPublisherTest.setUp); the rerun passed. Watch for recurrence.
 - booking and payment rely on Boot's auto-configured JdbcClient (rewards defines its own bean). Booking validates rewards-issued user JWTs since S18.
 - Search stampede guard is per JVM; schedules are IST-only.
+- Payment reconciliation (report-only): booking jobs/PaymentReconciliation(jdbc, PaymentClient, clock, limit).run(lookback, settle) -> Report(checked, unchecked, mismatches); nightly 02:15 UTC (booking.reconciliation.cron), gauges booking.reconciliation.payment_mismatches/_unchecked; PaymentClient.findByReference -> RemoteResult<Optional<Payment>> (ResilientHttp.get); payment GET /payments/by-reference/{ref}, gauge payment.authorizations.expired_uncaptured.
 - Payment webhooks: signed when payment.webhook.secret (PAYMENT_WEBHOOK_SECRET) is set (commons security/WebhookSignature: `Webhook-Signature: t=<s>,v1=<hex HMAC-SHA256(secret, t.body)>`, verify(secret, header, body, now, tolerance), constant-time); unsigned + WARN when unset; no receiver in booking yet. Partial capture/refund not supported; void-by-reference tombstones never expire.
 - Kafka test image (cp-kafka) differs from the compose image (apache/kafka); intentional, documented in kafka-fundamentals.md.
 - EventSchemaValidator is wired into the rewards consumer, not into the simulator (producer).

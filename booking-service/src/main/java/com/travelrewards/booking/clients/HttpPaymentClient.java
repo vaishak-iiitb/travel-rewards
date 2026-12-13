@@ -34,6 +34,13 @@ public class HttpPaymentClient implements PaymentClient {
                 ResilientHttp.headers(apiKey, idempotencyKey), j -> new Voided(j.path("outcome").asText()));
     }
 
+    @Override
+    public RemoteResult<java.util.Optional<Payment>> findByReference(String merchantRef) {
+        String path = "/payments/by-reference/" + java.net.URLEncoder.encode(merchantRef, java.nio.charset.StandardCharsets.UTF_8);
+        return http.get("find", path, Map.of(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + apiKey),
+                j -> j.has("payment_id") ? java.util.Optional.of(payment(j)) : java.util.Optional.empty(), 404);
+    }
+
     private static Payment payment(JsonNode j) {
         String decline = j.path("decline_code").asText(null);
         return new Payment(UUID.fromString(j.path("payment_id").asText()), j.path("status").asText(), decline);

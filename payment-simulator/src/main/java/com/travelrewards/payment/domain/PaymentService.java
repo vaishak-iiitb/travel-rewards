@@ -164,6 +164,11 @@ public class PaymentService {
         return payments.find(id).orElseThrow(() -> NotFoundException.of("payment", id));
     }
 
+    /** One payment per merchant_ref (UNIQUE), so this is 0 or 1. 404 PAYMENT_NOT_FOUND when there is none. */
+    public Payment getByReference(String merchantRef) {
+        return payments.findByReference(merchantRef).orElseThrow(() -> NotFoundException.of("payment", merchantRef));
+    }
+
     private VoidResult voidLocked(Payment p) {
         Decision d = PaymentTransitions.decide(p.status(), Operation.VOID);
         return switch (d.kind()) {

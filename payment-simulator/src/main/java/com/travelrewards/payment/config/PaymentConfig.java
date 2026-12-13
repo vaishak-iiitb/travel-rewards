@@ -31,6 +31,13 @@ public class PaymentConfig {
     private static final Logger log = LoggerFactory.getLogger(PaymentConfig.class);
 
     @Bean PaymentRepository paymentRepository(JdbcClient jdbc) { return new PaymentRepository(jdbc); }
+
+    /** Authorizations that lapsed uncaptured: money the merchant believed reserved is no longer held (reconciliation). */
+    @Bean io.micrometer.core.instrument.Gauge expiredAuthorizationsGauge(PaymentRepository payments, Clock clock, MeterRegistry meters) {
+        return io.micrometer.core.instrument.Gauge.builder("payment.authorizations.expired_uncaptured",
+                        () -> payments.countExpiredAuthorizations(clock.instant()))
+                .description("AUTHORIZED payments past auth_expires_at").register(meters);
+    }
     @Bean OutboxRepository outboxRepository(JdbcClient jdbc) { return new OutboxRepository(jdbc); }
     @Bean IdempotencyService idempotencyService(JdbcClient jdbc) { return new IdempotencyService(jdbc); }
 

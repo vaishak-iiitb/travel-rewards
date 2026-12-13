@@ -89,4 +89,10 @@ final class FakePayments implements PaymentClient {
         }
         return new RemoteResult.Ok<>(new Voided("VOIDED".equals(state) ? "ALREADY_VOIDED" : "NOTHING_TO_VOID"));
     }
+
+    @Override
+    public synchronized RemoteResult<java.util.Optional<Payment>> findByReference(String ref) {
+        String state = payments.get(ref);
+        return new RemoteResult.Ok<>(state == null ? java.util.Optional.empty() : java.util.Optional.of(new Payment(idOf(ref), state, null)));
+    }
 }

@@ -166,6 +166,23 @@ class ResilientClientsTest {
         assertThat(wm.findAll(postRequestedFor(urlEqualTo("/payments/authorizations")))).hasSize(1);
     }
 
+    /** The reconciliation lookup: 200 is the payment, 404 means none exists, an outage is Unavailable (never "none"). */
+    @Test
+    void findByReferenceTellsAPaymentFromNoPaymentFromNoAnswer() {
+        wm.stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(urlEqualTo("/payments/by-reference/bk-7"))
+                .withHeader("Authorization", equalTo("Bearer test-key"))
+                .willReturn(aResponse().withStatus(200).withBody(paymentJson("CAPTURED", null))));
+        wm.stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(urlEqualTo("/payments/by-reference/bk-8"))
+                .willReturn(aResponse().withStatus(404).withBody("{\"error_code\":\"NOT_FOUND\"}")));
+        wm.stubFor(com.github.tomakehurst.wiremock.client.WireMock.get(urlEqualTo("/payments/by-reference/bk-9"))
+                .willReturn(aResponse().withStatus(503)));
+        PaymentClient client = payments(FAST);
+        assertThat(client.findByReference("bk-7"))
+                .isEqualTo(new RemoteResult.Ok<>(java.util.Optional.of(new PaymentClient.Payment(PAYMENT_ID, "CAPTURED", null))));
+        assertThat(client.findByReference("bk-8")).isEqualTo(new RemoteResult.Ok<>(java.util.Optional.empty()));
+        assertThat(client.findByReference("bk-9")).isInstanceOf(RemoteResult.Unavailable.class);
+    }
+
     // --- not sent at all ---
 
     @Test

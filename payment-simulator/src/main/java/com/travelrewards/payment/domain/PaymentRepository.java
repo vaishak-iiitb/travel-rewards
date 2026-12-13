@@ -61,6 +61,17 @@ public class PaymentRepository {
                 .query(this::map).optional();
     }
 
+    public Optional<Payment> findByReference(String merchantRef) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM payments WHERE merchant_ref = :ref").param("ref", merchantRef)
+                .query(this::map).optional();
+    }
+
+    /** Authorizations nobody captured or voided before they lapsed (funds no longer held): for reconciliation. */
+    public int countExpiredAuthorizations(Instant now) {
+        return jdbc.sql("SELECT COUNT(*)::int FROM payments WHERE status = 'AUTHORIZED' AND auth_expires_at < :now")
+                .param("now", java.sql.Timestamp.from(now)).query(Integer.class).single();
+    }
+
     public Optional<Payment> findByReferenceForUpdate(String merchantRef) {
         return jdbc.sql("SELECT " + COLUMNS + " FROM payments WHERE merchant_ref = :ref FOR UPDATE")
                 .param("ref", merchantRef).query(this::map).optional();

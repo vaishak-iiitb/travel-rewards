@@ -124,6 +124,12 @@ public class PaymentController {
         return PaymentView.of(payments.get(id));
     }
 
+    /** Lookup by the merchant's order id (for reconciliation); 404 when no payment was ever created for it. */
+    @GetMapping("/by-reference/{merchantRef}")
+    public PaymentView getByReference(@PathVariable String merchantRef) {
+        return PaymentView.of(payments.getByReference(merchantRef));
+    }
+
     private ResponseEntity<String> chaotic(Function<ChaosEngine.Roll, ResponseEntity<String>> call) {
         ChaosEngine.Roll roll = chaos.roll();
         chaos.addLatency();

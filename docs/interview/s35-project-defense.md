@@ -63,7 +63,7 @@ The order comes from what S26 *measured* saturating, then from reasoning.
 - **Databases:** managed Postgres with PITR backups, separate instances per service.
 - **Keys and identity:** JWT keys in a KMS with rotation by `kid`; a real IdP; mTLS between services.
 - **Webhooks:** a booking-side receiver (verify the signature, dedupe on `Webhook-Id`), and secret rotation. Signing exists; the receiver doesn't.
-- **Payments:** a payment reconciliation job. S26 found one stray AUTHORIZED payment from a manual demo, which such a job would flag.
+- **Payments:** reconciliation against the acquirer's settlement files. Today's job is report-only and checks live gateway state (`PaymentReconciliation`). It was added after S26 found one stray AUTHORIZED payment from a manual demo.
 - **Observability:** OpenTelemetry tracing across the saga.
 - **Events:** a schema registry.
 - **Data:** PII retention rules.

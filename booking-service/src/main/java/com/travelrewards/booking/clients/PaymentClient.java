@@ -17,4 +17,7 @@ public interface PaymentClient {
     RemoteResult<Payment> capture(UUID paymentId, String idempotencyKey);
 
     RemoteResult<Voided> voidByReference(String merchantRef, String idempotencyKey);
+
+    /** The payment for this merchant_ref (status AUTHORIZED, CAPTURED, VOIDED, REFUNDED or DECLINED), or empty if none exists. */
+    RemoteResult<java.util.Optional<Payment>> findByReference(String merchantRef);
 }

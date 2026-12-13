@@ -38,4 +38,4 @@ Things to **not** claim: production traffic, real users, PCI, a mobile app (Flut
 4. **The hard case (30 s).** The payment response is lost after the gateway succeeded. Retry with the same idempotency key; if retries are exhausted, void by reference, with a tombstone. Show E02.
 5. **Proof (30 s).** Concurrency tests with real threads and a break-it check; 19 e2e fault scenarios; the cross-DB reconciliation after about 24k bookings.
 6. **What I learned from measuring (20 s).** The pool and polling saturated first. The cache protects the database more than it cuts latency.
-7. **What I'd do next (10 s).** Push instead of polling, tracing, a payment reconciliation job, replication factor 3 Kafka, and sharding rewards by user.
+7. **What I'd do next (10 s).** Push instead of polling, tracing, settlement-file reconciliation, replication factor 3 Kafka, and sharding rewards by user.
