@@ -33,7 +33,7 @@ For each decision: what was chosen, the strongest case against it, and when the 
 | 21 RS256 JWT issued by rewards | Verifiers can't mint tokens; no per-request call | Opaque tokens revoke instantly | Instant revocation matters more than one call per request |
 | 22 Redis token bucket | Atomic Lua, shared across instances | An edge or gateway limiter needs no code | You have an API gateway; keep app limits for per-user business rules |
 | 23 Resilience4j: timeouts, retries, breaker, bulkhead | Policy visible in code, testable with WireMock | A service mesh does it without code | Many polyglot services |
-| 24 Micrometer + Prometheus + Grafana + structured logs | Standard and cheap; tracing was a stretch goal (S27, not done) | OpenTelemetry from day one gives traces across the saga | Debugging cross-service latency. That is the first gap I'd close |
+| 24 Micrometer + Prometheus + Grafana + structured logs | Standard and cheap; tracing was an ADR-24 stretch goal, not built | OpenTelemetry from day one gives traces across the saga | Debugging cross-service latency. That is the first gap I'd close |
 | 25 Testcontainers-first | Real Postgres and Kafka semantics in tests | Slower; needs Docker | Pure logic. Those tests stay plain unit tests (`*Transitions`) |
 | 26 Redis cache-aside for search | Measured at 1,000 requests/s: 765 vs 59,792 DB commits, Postgres CPU 1% vs 14% | Staleness up to 45 s ± 15 s | Results must be exact; never for seat truth |
 | 27 Flutter client | Planned, **not built** (Flutter wasn't installed; S28-S31 skipped) | n/a | n/a |
