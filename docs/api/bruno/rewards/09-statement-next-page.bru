@@ -1,0 +1,25 @@
+meta {
+  name: 09 Statement next page
+  type: http
+  seq: 9
+}
+
+get {
+  url: {{baseUrl}}/api/ledger/statement?limit=5&cursor={{statementCursor}}
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+script:pre-request {
+  if (!bru.getVar("statementCursor")) {
+    throw new Error("Run 06 Statement first; its next_cursor is stored as statementCursor");
+  }
+}
+
+script:post-response {
+  bru.setVar("statementCursor", res.body.next_cursor || "");
+}

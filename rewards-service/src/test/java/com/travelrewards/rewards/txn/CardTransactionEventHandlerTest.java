@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.travelrewards.commons.outbox.OutboxRepository;
+import com.travelrewards.commons.outbox.ProcessedMessageRepository;
 import com.travelrewards.events.EventEnvelope;
 import com.travelrewards.events.EventJsonMapper;
 import com.travelrewards.events.cardtxn.CardTransactionEventTypes;
@@ -108,14 +109,15 @@ class CardTransactionEventHandlerTest {
         CardTransactionRepository txnRepository = new CardTransactionRepository(jdbc);
         UserCardProvisioner provisioner = new UserCardProvisioner(jdbc);
         OutboxRepository outbox = new OutboxRepository(jdbc);
+        ProcessedMessageRepository processedMessages = new ProcessedMessageRepository(jdbc);
 
         EarnService earnService = new EarnService(new RuleEngine(ruleCache::rules, capUsage, CLOCK),
                 walletService, reservationService, txnRepository, outbox, CLOCK, 12);
-        handler = new CardTransactionEventHandler(txnRepository, provisioner, earnService, CLOCK, dataSource);
+        handler = new CardTransactionEventHandler(txnRepository, processedMessages, provisioner, earnService, CLOCK, dataSource);
 
         EarnService noRulesEarnService = new EarnService(new RuleEngine(() -> List.of(), capUsage, CLOCK),
                 walletService, reservationService, txnRepository, outbox, CLOCK, 12);
-        noRulesHandler = new CardTransactionEventHandler(txnRepository, provisioner, noRulesEarnService, CLOCK, dataSource);
+        noRulesHandler = new CardTransactionEventHandler(txnRepository, processedMessages, provisioner, noRulesEarnService, CLOCK, dataSource);
     }
 
     @AfterAll
@@ -306,6 +308,28 @@ class CardTransactionEventHandlerTest {
         assertThat(first.result()).isEqualTo(TransitionResult.APPLIED);
         assertThat(second.result()).isEqualTo(TransitionResult.DUPLICATE);
         assertThat(second.earn()).isNull();
+        assertThat(walletService.walletOf(p.userId()).available()).isEqualTo(10);
+        assertThat(earnDecisionCount(p.externalTxnId())).isEqualTo(1);
+        assertThat(outboxJson(p.userId())).hasSize(1);
+    }
+
+    /**
+     * Retention: once the dedupe row is purged, a very late redelivery of the same event is still refused,
+     * by the transaction state machine, so processed_messages can be cleaned up safely.
+     */
+    @Test
+    void aRedeliveryAfterItsDedupeRowWasPurgedStillNeverDoubleCredits() {
+        CardTransactionPayload p = payload("AIRLINE", 20_000);
+        handler.handle(env(CardTransactionEventTypes.AUTHORIZED, p));
+        EventEnvelope<CardTransactionPayload> cleared = env(CardTransactionEventTypes.CLEARED, p);
+        handler.handle(cleared);
+        int purged = new com.travelrewards.commons.outbox.ProcessedMessageRepository(jdbc)
+                .deleteProcessedBefore(java.time.Instant.parse("2999-01-01T00:00:00Z"));
+        assertThat(purged).isGreaterThanOrEqualTo(2);
+
+        HandlingOutcome late = handler.handle(cleared);
+
+        assertThat(late.result()).isEqualTo(TransitionResult.DUPLICATE);
         assertThat(walletService.walletOf(p.userId()).available()).isEqualTo(10);
         assertThat(earnDecisionCount(p.externalTxnId())).isEqualTo(1);
         assertThat(outboxJson(p.userId())).hasSize(1);

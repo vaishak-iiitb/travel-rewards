@@ -2,6 +2,7 @@ package com.travelrewards.rewards.txn;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.travelrewards.commons.id.Ids;
+import com.travelrewards.commons.outbox.ProcessedMessageRepository;
 import com.travelrewards.events.EventEnvelope;
 import com.travelrewards.events.EventJsonMapper;
 import com.travelrewards.events.cardtxn.CardTransactionPayload;
@@ -22,30 +23,41 @@ import org.springframework.transaction.support.TransactionTemplate;
  * after it returns (APPLIED/DUPLICATE) - or routes to retry/DLQ on
  * OUT_OF_ORDER/ILLEGAL or an exception.
  *
- * <p>Two idempotency layers on purpose:
+ * <p>Idempotency layers, on purpose (ADR-14 "belt and braces"):
  * <ol>
+ *   <li><b>Consumer dedupe</b> (S10) - {@code processed_messages(consumer, message_id)}
+ *       inserted first, in this same transaction. A redelivered message
+ *       inserts 0 rows and returns DUPLICATE before any other work.</li>
  *   <li><b>Business key</b> - the state machine (a second CLEARED is
  *       DUPLICATE) plus the ledger's UNIQUE(EARN, externalTxnId).</li>
- *   <li><b>Message id</b> - card_transaction_events.message_id UNIQUE, which
- *       catches an event id replayed against a DIFFERENT transaction.</li>
+ *   <li><b>Message id per transaction</b> - card_transaction_events.message_id
+ *       UNIQUE, which catches an event id replayed against a DIFFERENT transaction.</li>
  * </ol>
- * OUT_OF_ORDER events are deliberately NOT recorded: recording one would make
- * its later retry look like a replay and be rejected.
+ * Only APPLIED commits. Every other outcome rolls back, including the
+ * processed_messages row: an OUT_OF_ORDER or ILLEGAL event must stay
+ * retryable (from a retry topic or a DLQ replay), so it must not be
+ * recorded as processed.
  *
  * <p>Lock order: transaction advisory lock -> (user/card provisioning) ->
  * transaction row -> wallet row -> lot rows. One order everywhere, so no deadlocks.
  */
 public class CardTransactionEventHandler {
 
+    /** The consumer name used for processed_messages rows written by this handler. */
+    public static final String CONSUMER = "rewards.card-transactions";
+
     private final CardTransactionRepository txnRepository;
+    private final ProcessedMessageRepository processedMessages;
     private final UserCardProvisioner provisioner;
     private final EarnService earnService;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
 
-    public CardTransactionEventHandler(CardTransactionRepository txnRepository, UserCardProvisioner provisioner,
-                                       EarnService earnService, Clock clock, DataSource dataSource) {
+    public CardTransactionEventHandler(CardTransactionRepository txnRepository, ProcessedMessageRepository processedMessages,
+                                       UserCardProvisioner provisioner, EarnService earnService, Clock clock,
+                                       DataSource dataSource) {
         this.txnRepository = txnRepository;
+        this.processedMessages = processedMessages;
         this.provisioner = provisioner;
         this.earnService = earnService;
         this.clock = clock;
@@ -60,11 +72,15 @@ public class CardTransactionEventHandler {
         Instant occurredAt = envelope.occurredAt() != null ? envelope.occurredAt() : clock.instant();
 
         return transactionTemplate.execute(status -> {
+            if (!processedMessages.tryInsert(CONSUMER, envelope.eventId())) {
+                return HandlingOutcome.of(TransitionResult.DUPLICATE);
+            }
             txnRepository.lockTransactionId(payload.externalTxnId());
 
             Optional<CardTransactionRecord> existing = txnRepository.findForUpdate(payload.externalTxnId());
             Decision decision = TxnTransitions.decide(existing.map(CardTransactionRecord::status).orElse(null), eventType);
             if (decision.result() != TransitionResult.APPLIED) {
+                status.setRollbackOnly(); // keep the event retryable: do not record it as processed
                 return HandlingOutcome.of(decision.result());
             }
 

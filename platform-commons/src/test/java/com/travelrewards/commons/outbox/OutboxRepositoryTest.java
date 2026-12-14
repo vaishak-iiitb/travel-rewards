@@ -3,6 +3,7 @@ package com.travelrewards.commons.outbox;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.sql.Connection;
+import java.util.List;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.flywaydb.core.Flyway;
@@ -91,5 +92,28 @@ class OutboxRepositoryTest {
         }
 
         assertThat(repository.existsByEventId(eventId)).isFalse();
+    }
+
+    /** Break-it: without the published_at IS NOT NULL guard, the old unsent row was deleted too. */
+    @Test
+    void retentionDeletesOnlyOldPublishedRowsNeverUnsentOnes() {
+        JdbcClient jdbc = JdbcClient.create(dataSource);
+        java.time.Instant cutoff = java.time.Instant.parse("2026-06-10T00:00:00Z");
+        UUID oldSent = UUID.randomUUID(), newSent = UUID.randomUUID(), oldUnsent = UUID.randomUUID();
+        for (UUID id : List.of(oldSent, newSent, oldUnsent)) {
+            repository.append(new OutboxRecord(id, "t", "a", "x", "{}"));
+        }
+        jdbc.sql("UPDATE outbox SET published_at = :t, created_at = :t WHERE event_id = :e")
+                .param("t", java.sql.Timestamp.from(cutoff.minusSeconds(1))).param("e", oldSent).update();
+        jdbc.sql("UPDATE outbox SET published_at = :t WHERE event_id = :e")
+                .param("t", java.sql.Timestamp.from(cutoff.plusSeconds(1))).param("e", newSent).update();
+        jdbc.sql("UPDATE outbox SET created_at = :t WHERE event_id = :e")
+                .param("t", java.sql.Timestamp.from(cutoff.minusSeconds(86_400 * 30))).param("e", oldUnsent).update();
+
+        repository.deletePublishedBefore(cutoff);
+
+        assertThat(repository.existsByEventId(oldSent)).isFalse();
+        assertThat(repository.existsByEventId(newSent)).isTrue();
+        assertThat(repository.existsByEventId(oldUnsent)).as("unsent, however old, is kept").isTrue();
     }
 }

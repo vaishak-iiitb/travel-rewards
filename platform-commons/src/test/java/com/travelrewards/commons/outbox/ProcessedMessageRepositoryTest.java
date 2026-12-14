@@ -54,4 +54,25 @@ class ProcessedMessageRepositoryTest {
         // and each is still deduped against itself
         assertThat(repository.tryInsert("consumer-a", messageId)).isFalse();
     }
+
+    /** Break-it: with the cutoff filter removed, the recent row was deleted too. */
+    @Test
+    void retentionDeletesOnlyRowsOlderThanTheCutoff() {
+        JdbcClient jdbc = JdbcClient.create(new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                postgres.getJdbcUrl(), postgres.getUsername(), postgres.getPassword()));
+        String consumer = "retention-" + UUID.randomUUID();
+        UUID old = UUID.randomUUID(), recent = UUID.randomUUID();
+        repository.tryInsert(consumer, old);
+        repository.tryInsert(consumer, recent);
+        java.time.Instant cutoff = java.time.Instant.parse("2026-06-10T00:00:00Z");
+        jdbc.sql("UPDATE processed_messages SET processed_at = :t WHERE message_id = :m")
+                .param("t", java.sql.Timestamp.from(cutoff.minusSeconds(1))).param("m", old).update();
+        jdbc.sql("UPDATE processed_messages SET processed_at = :t WHERE message_id = :m")
+                .param("t", java.sql.Timestamp.from(cutoff.plusSeconds(1))).param("m", recent).update();
+
+        repository.deleteProcessedBefore(cutoff);
+
+        assertThat(repository.tryInsert(consumer, old)).as("purged: seen as new").isTrue();
+        assertThat(repository.tryInsert(consumer, recent)).as("kept: still a duplicate").isFalse();
+    }
 }

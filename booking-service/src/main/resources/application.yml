@@ -9,11 +9,84 @@ spring:
     password: ${DB_PASSWORD:postgres}
   flyway:
     enabled: true
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+    default-property-inclusion: non_null
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 300ms
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 5000     # a Kafka outage must not hang the outbox job; the rows wait in the table
+auth:
+  keys-dir: ${AUTH_KEYS_DIR:ops/keys}   # needs user-jwt-public.pem (make keys); rewards issues the tokens
+  dev-generate-keys: ${AUTH_DEV_GENERATE_KEYS:false}
+booking:
+  seed:
+    enabled: true            # expand schedules into flight instances on startup and daily
+    days: 90
+    zone: Asia/Kolkata       # all seeded airports are domestic India (IST)
+    cron: "0 15 0 * * *"     # daily, rolls the 90-day window forward
+  hold:
+    ttl: 10m                 # ADR-18: a hold lives 10 min...
+    hard-cap: 15m            # ...and the saga can extend it to at most 15 min while payment is in flight
+    sweep-interval: 5s       # expiry lag: a due hold's seats come back within about this long
+    sweep-batch: 100         # one transaction per batch (SKIP LOCKED)
+    sweep-max-batches: 20
+  jobs:
+    enabled: true
+  saga:
+    lease: 30s               # a worker that dies mid-step is replaced after this (the step must be idempotent)
+    attempts-before-compensating: 5   # pre-pivot only; after the pivot and while compensating: retry forever
+    backoff-base: 1s
+    backoff-cap: 5m
+    extend-hold-by: 5m       # before authorizing, up to the hold's hard cap
+    run-interval: 1s         # recovery runner tick
+    run-batch: 50
+    runner-threads: 4        # recovery runner workers (1 = serial); see docs/benchmarks.md
+    max-steps-per-run: 20
+    stuck-after: 15m         # booking.saga.stuck counts unfinished sagas older than this
+    kickoff-enabled: true    # start the saga right after the 202 instead of on the next tick
+    kickoff-threads: 4
+  outbox:
+    publish-interval: 500ms  # booking.events.v1
+  rewards:
+    base-url: ${REWARDS_BASE_URL:http://localhost:8081}
+    connect-timeout: 500ms   # the coin pre-check is advisory: a slow rewards must not stall booking
+    read-timeout: 1500ms
+  payment:
+    base-url: ${PAYMENT_BASE_URL:http://localhost:8083}
+    api-key: ${PAYMENT_API_KEY:}   # must match the simulator's PAYMENT_API_KEY (unset there = check off)
+  search:
+    cache-ttl: 45s           # +/- jitter, see search-and-caching.md
+    cache-ttl-jitter: 15s
+    cache-enabled: true      # false = every search goes to Postgres (S26 benchmark only)
+  velocity:                  # S27: per-user rolling-window risk rules on new bookings with a cash part (fail open)
+    enabled: true
+    max-distinct-cards: 3    # different card tokens per window (card testing)
+    max-cash-paise: 50000000 # Rs 5,00,000 charged to cards per window, counted once per Idempotency-Key
+    window: 24h
 management:
+  metrics:
+    tags:
+      application: ${spring.application.name}   # one label to tell the services apart in Prometheus
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true             # histogram buckets: p95/p99 computed in Prometheus, aggregatable
+        booking.saga.step.duration: true
+  health:
+    redis:
+      enabled: false         # the cache fails open; Redis down must not make the service unhealthy
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics,prometheus
   endpoint:
     health:
       probes:

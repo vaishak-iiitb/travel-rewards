@@ -1,0 +1,39 @@
+meta {
+  name: 10 Internal reserve 10 coins
+  type: http
+  seq: 10
+}
+
+post {
+  url: {{baseUrl}}/internal/reservations
+  body: json
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{serviceToken}}
+}
+
+headers {
+  Idempotency-Key: {{idempotencyKey}}
+}
+
+body:json {
+  {
+    "user_id": "{{userId}}",
+    "amount": 10,
+    "booking_ref": "{{bookingRef}}"
+  }
+}
+
+script:pre-request {
+  const crypto = require("crypto");
+  bru.setVar("idempotencyKey", crypto.randomUUID());
+  bru.setVar("bookingRef", "bruno-" + Date.now());
+}
+
+script:post-response {
+  if (res.status === 201) {
+    bru.setVar("reservationId", res.body.reservation_id);
+  }
+}

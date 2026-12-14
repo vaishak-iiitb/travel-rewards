@@ -1,0 +1,15 @@
+meta {
+  name: 05 Lots FEFO
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{baseUrl}}/api/wallet/lots?limit=100
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}

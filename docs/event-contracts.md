@@ -51,12 +51,25 @@ hand-rolled equivalent that *is* exercised by tests.
 | `card.transactions.retry.1m` | `card_id` | 6 |
 | `card.transactions.dlq` | `card_id` | 1 |
 
-Created idempotently by `KafkaTopics.ensureExist`, called at spend-simulator startup.
+Created idempotently by `KafkaTopics.ensureExist` at spend-simulator startup, and by rewards-service's `NewTopic` beans (S10). The names live in `events-contract` as `CardTransactionTopics`.
+
+### Retry and DLQ headers (S10)
+Records on the retry topics and the DLQ carry the original key and value unchanged, plus these UTF-8 string headers (`RetryHeaders`):
+
+| Header | On | Meaning |
+|---|---|---|
+| `x-original-topic`, `x-original-partition`, `x-original-offset` | retry, DLQ | Where the record first arrived. Replay sends it back to `x-original-topic` |
+| `x-attempts` | retry, DLQ | Retry-topic hops so far |
+| `x-not-before` | retry | Epoch millis. The retry listener pauses the partition until then |
+| `x-error-reason` | retry, DLQ | `OUT_OF_ORDER`, `TRANSIENT`, `ILLEGAL_TRANSITION` or `POISON` |
+| `x-error-message`, `x-failed-at` | retry, DLQ | Human-readable cause (truncated to 1,000 chars) and time |
+| `x-stacktrace` | DLQ | First 4,000 chars of the stack trace, when there was an exception |
+| `x-replayed` | main | Set by `make replay-dlq`: `<dlq partition>@<dlq offset>` |
 
 ## Running the simulator
 ```bash
 make up   # Kafka must be running
-mvn -pl spend-simulator package
+mvn -q -DskipTests package       # or: make build
 java -jar spend-simulator/target/spend-simulator-0.1.0-SNAPSHOT.jar \
   --bootstrap-servers=localhost:9092 --users=50 --count=500 \
   --refund-pct=0.05 --duplicate-pct=0.02 --out-of-order-pct=0.03 --seed=42
@@ -65,7 +78,7 @@ Open http://localhost:8090 (kafka-ui) to see the messages on `card.transactions.
 
 
 ## Rewards events (S9) - topic `rewards.events.v1`
-Published by rewards-service through its outbox (publisher arrives in S11); Kafka key = `user_id`
+Published by rewards-service through its outbox and the S11 polling publisher (at-least-once, so consumers must dedupe by `event_id`, also sent as the Kafka header `event-id`). Kafka key = `user_id`
 (envelope `aggregate_id`), producer `rewards-service`, `correlation_id` = external transaction id,
 `causation_id` = the card event that triggered it.
 
@@ -73,3 +86,4 @@ Published by rewards-service through its outbox (publisher arrives in S11); Kafk
 |---|---|
 | `rewards.coins.credited` | `user_id`, `external_txn_id`, `coins`, `expires_at`, `contributions[{rule_id, rule_version, coins}]` (contributions sum to `coins`) |
 | `rewards.coins.clawed_back` | `user_id`, `external_txn_id`, `requested_coins`, `clawed_back_coins`, `shortfall_coins` |
+| `rewards.coins.expired` (S11) | `user_id`, `coins`, `lots`, `expired_at`. No correlation or causation id: it is produced by the expiry job |

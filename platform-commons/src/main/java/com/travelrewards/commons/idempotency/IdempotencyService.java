@@ -35,6 +35,20 @@ public class IdempotencyService {
     }
 
     public IdempotencyOutcome begin(String scope, String idemKey, String requestHash) {
+        // Twice at most: the row can vanish between our losing insert and the read only if the
+        // retention purge deletes it in between; the second attempt then simply inserts.
+        for (int attempt = 0; attempt < 2; attempt++) {
+            IdempotencyOutcome outcome = beginOnce(scope, idemKey, requestHash);
+            if (outcome != null) {
+                return outcome;
+            }
+        }
+        throw new IllegalStateException("idempotency_keys row for scope=%s idemKey=%s vanished twice between insert and read"
+                .formatted(scope, idemKey));
+    }
+
+    /** @return the outcome, or null if the conflicting row was deleted before it could be read */
+    private IdempotencyOutcome beginOnce(String scope, String idemKey, String requestHash) {
         int inserted = jdbcClient.sql("""
                 INSERT INTO idempotency_keys (scope, idem_key, request_hash, status)
                 VALUES (:scope, :idemKey, :requestHash, 'IN_PROGRESS')
@@ -62,9 +76,10 @@ public class IdempotencyService {
                         (Integer) rs.getObject("response_status"),
                         rs.getString("response_body")))
                 .optional()
-                .orElseThrow(() -> new IllegalStateException(
-                        "idempotency_keys row for scope=%s idemKey=%s vanished between insert and read"
-                                .formatted(scope, idemKey)));
+                .orElse(null);
+        if (existing == null) {
+            return null;
+        }
 
         if (!existing.requestHash().equals(requestHash)) {
             return new IdempotencyOutcome.PayloadMismatch();
@@ -88,5 +103,48 @@ public class IdempotencyService {
                 .update();
     }
 
+    /**
+     * True if a response is already stored for this (scope, key). A plain read, no lock: callers use
+     * it only to skip a pre-check (e.g. an advisory remote call) that a replay must not repeat. The
+     * authoritative decision is still {@link #begin}.
+     */
+    public boolean isCompleted(String scope, String idemKey) {
+        return jdbcClient.sql("""
+                SELECT EXISTS (SELECT 1 FROM idempotency_keys
+                               WHERE scope = :scope AND idem_key = :idemKey AND status = 'COMPLETED')
+                """)
+                .param("scope", scope)
+                .param("idemKey", idemKey)
+                .query(Boolean.class).single();
+    }
+
     private record ExistingRow(String status, String requestHash, Integer responseStatus, String responseBodyJson) {}
+
+    /**
+     * Retention (ADR-20): deletes COMPLETED keys created before {@code cutoff}, {@code batchSize} rows per
+     * statement so no single DELETE holds many row locks. IN_PROGRESS rows are never committed by
+     * {@link IdempotentExecutor} (the row and the effect share one transaction), so only COMPLETED ones
+     * age out. After the purge a retry with that key runs as a new request: callers must keep keys
+     * longer than any client or saga retry horizon, and the business data must still refuse a repeat
+     * (booking does, with UNIQUE (user_id, idempotency_key)).
+     *
+     * @return rows deleted
+     */
+    public int purgeCompletedBefore(java.time.Instant cutoff, int batchSize) {
+        int total = 0;
+        int n;
+        do {
+            n = jdbcClient.sql("""
+                    DELETE FROM idempotency_keys WHERE (scope, idem_key) IN (
+                        SELECT scope, idem_key FROM idempotency_keys
+                        WHERE status = 'COMPLETED' AND created_at < :cutoff
+                        LIMIT :n)
+                    """)
+                    .param("cutoff", java.sql.Timestamp.from(cutoff))
+                    .param("n", batchSize)
+                    .update();
+            total += n;
+        } while (n == batchSize);
+        return total;
+    }
 }

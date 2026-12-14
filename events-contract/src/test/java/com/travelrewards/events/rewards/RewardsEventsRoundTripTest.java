@@ -46,4 +46,19 @@ class RewardsEventsRoundTripTest {
         assertThat(parsed).isEqualTo(original);
         assertThat(json).contains("\"requested_coins\"", "\"clawed_back_coins\"", "\"shortfall_coins\"");
     }
+
+    @Test
+    void coinsExpiredEnvelopeRoundTripsAndUsesSnakeCase() throws Exception {
+        CoinsExpiredPayload payload = new CoinsExpiredPayload(UUID.randomUUID(), 40, 2, Instant.parse("2027-01-01T00:00:00Z"));
+        EventEnvelope<CoinsExpiredPayload> original = new EventEnvelope<>(
+                UUID.randomUUID(), RewardsEventTypes.COINS_EXPIRED, 1, Instant.parse("2027-01-01T00:00:00Z"),
+                "coin_wallet", payload.userId().toString(), null, null, "rewards-service", payload);
+
+        String json = EventJsonMapper.INSTANCE.writeValueAsString(original);
+        EventEnvelope<CoinsExpiredPayload> parsed = EventJsonMapper.INSTANCE.readValue(
+                json, new TypeReference<EventEnvelope<CoinsExpiredPayload>>() {});
+
+        assertThat(parsed).isEqualTo(original);
+        assertThat(json).contains("\"expired_at\"", "\"lots\":2").doesNotContain("correlation_id");
+    }
 }

@@ -1,0 +1,10 @@
+# S26: profile for load tests (SPRING_PROFILES_ACTIVE=loadtest). Every client comes from 127.0.0.1 and
+# k6 registers/logs in many users, so the per-IP auth limits are raised; per-user limits stay real.
+rewards:
+  ratelimit:
+    login:
+      burst: 100000
+      per-minute: 100000
+    register:
+      burst: 100000
+      per-minute: 100000

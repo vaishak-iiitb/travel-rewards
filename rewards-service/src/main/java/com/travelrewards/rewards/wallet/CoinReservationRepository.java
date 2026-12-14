@@ -50,6 +50,16 @@ public class CoinReservationRepository {
                 .single();
     }
 
+    public Optional<CoinReservation> findOptional(UUID id) {
+        return jdbcClient.sql("""
+                SELECT id, user_id, booking_ref, amount, status, expires_at
+                FROM coin_reservations WHERE id = :id
+                """)
+                .param("id", id)
+                .query(this::mapRow)
+                .optional();
+    }
+
     public CoinReservation findByBookingRef(String bookingRef) {
         return jdbcClient.sql("""
                 SELECT id, user_id, booking_ref, amount, status, expires_at
@@ -58,6 +68,35 @@ public class CoinReservationRepository {
                 .param("bookingRef", bookingRef)
                 .query(this::mapRow)
                 .single();
+    }
+
+    public Optional<CoinReservation> findOptionalByBookingRef(String bookingRef) {
+        return jdbcClient.sql("""
+                SELECT id, user_id, booking_ref, amount, status, expires_at
+                FROM coin_reservations WHERE booking_ref = :bookingRef
+                """)
+                .param("bookingRef", bookingRef)
+                .query(this::mapRow)
+                .optional();
+    }
+
+    /**
+     * Serializes reserve and release-by-booking_ref for one booking_ref until the transaction ends.
+     * Taken first, before the wallet lock: the documented order is advisory lock, wallet row, lots.
+     */
+    public void lockBookingRef(String bookingRef) {
+        jdbcClient.sql("SELECT pg_advisory_xact_lock(hashtextextended(:ref, 11))")
+                .param("ref", bookingRef).query((rs, n) -> 1).single();
+    }
+
+    public boolean isReleasedRef(String bookingRef) {
+        return jdbcClient.sql("SELECT EXISTS (SELECT 1 FROM released_booking_refs WHERE booking_ref = :ref)")
+                .param("ref", bookingRef).query(Boolean.class).single();
+    }
+
+    public void tombstone(String bookingRef, Instant at) {
+        jdbcClient.sql("INSERT INTO released_booking_refs (booking_ref, released_at) VALUES (:ref, :at) ON CONFLICT DO NOTHING")
+                .param("ref", bookingRef).param("at", Timestamp.from(at)).update();
     }
 
     /**

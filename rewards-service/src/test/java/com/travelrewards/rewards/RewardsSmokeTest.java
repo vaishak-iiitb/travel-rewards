@@ -13,8 +13,9 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-/** S1 smoke test: context loads, real Postgres (Testcontainers) is reachable, health is UP. */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+/** S1 smoke test: context loads, real Postgres (Testcontainers) is reachable, health is UP. Kafka listeners are off here; CardTransactionConsumerIntegrationTest covers them. */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {"rewards.consumer.listeners-enabled=false", "spring.kafka.admin.auto-create=false"})
 @Testcontainers
 class RewardsSmokeTest {
 

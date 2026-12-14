@@ -1,0 +1,6 @@
+# Structured (JSON) console logs: SPRING_PROFILES_ACTIVE=json-logs (ADR-24). Spring Boot's built-in
+# logstash format; MDC fields (correlationId, userId, sagaId, bookingId) become top-level JSON keys.
+logging:
+  structured:
+    format:
+      console: logstash

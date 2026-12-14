@@ -1,0 +1,13 @@
+# Test-only overrides (classpath:/config/ beats classpath:/application.yml).
+auth:
+  dev-generate-keys: true      # ephemeral key pair; tests mint user tokens with UserTokenKeys.privateKeyForTestsOnly
+  keys-dir: target/no-keys-in-tests
+booking:
+  jobs:
+    enabled: false             # tests drive the sweeper directly
+  saga:
+    kickoff-enabled: false     # API tests assert the accepted (PENDING) state; saga tests drive the orchestrator directly
+  ratelimit:
+    enabled: false
+  velocity:
+    enabled: false             # on in VelocityIntegrationTest only (it needs Redis)             # on in RateLimitIntegrationTest only; other tests make many calls from one IP/user

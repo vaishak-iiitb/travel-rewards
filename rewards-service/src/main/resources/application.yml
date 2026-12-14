@@ -9,12 +9,66 @@ spring:
     password: ${DB_PASSWORD:postgres}
   flyway:
     enabled: true
+  jackson:
+    property-naming-strategy: SNAKE_CASE   # public JSON is snake_case, like the event contracts
+    default-property-inclusion: non_null
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      timeout: 500ms
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: rewards-service
+      auto-offset-reset: earliest
+      enable-auto-commit: false      # offsets are committed only after the DB tx (ADR-14)
+      max-poll-records: 100
+      properties:
+        isolation.level: read_committed
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+    listener:
+      ack-mode: manual
+auth:
+  keys-dir: ${AUTH_KEYS_DIR:ops/keys}
+  dev-generate-keys: ${AUTH_DEV_GENERATE_KEYS:false}
+  access-ttl: 15m
+  refresh-ttl: 30d
+rewards:
+  coin-expiry-months: 12
+  jobs:
+    enabled: true
+    outbox-interval: 200ms
+    expiry-interval: 1m
+    sweeper-interval: 30s
+    reconciliation-cron: "0 0 2 * * *"      # nightly, UTC
+    outbox-cleanup-cron: "0 30 3 * * *"
+  consumer:
+    retry5s-delay: 5s
+    retry1m-delay: 1m
+    max-retry-attempts: 4
+    in-process-attempts: 3
+    in-process-base-backoff: 200ms
+    in-process-max-backoff: 2s
 management:
+  metrics:
+    tags:
+      application: ${spring.application.name}   # one label to tell the services apart in Prometheus
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true             # histogram buckets: p95/p99 computed in Prometheus, aggregatable
+        booking.saga.step.duration: true
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics,prometheus
   endpoint:
     health:
       probes:
         enabled: true
+  health:
+    redis:
+      enabled: false   # Redis is non-critical here (denylist fails open), so it must not fail readiness

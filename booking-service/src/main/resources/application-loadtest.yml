@@ -1,0 +1,16 @@
+# S26: profile for load tests (SPRING_PROFILES_ACTIVE=loadtest). All load comes from one IP, and a test
+# user books far more than 10 times a minute, so the limits are raised out of the way: the benchmark
+# measures the service, not the limiter (the limiter's own cost is still paid on every request).
+booking:
+  ratelimit:
+    create-booking:
+      burst: 100000
+      per-minute: 100000
+    search:
+      burst: 100000
+      per-minute: 100000
+    api:
+      burst: 100000
+      per-minute: 100000
+  velocity:                    # S27: a load-test user books far more than a day's worth of cash
+    max-cash-paise: 1000000000000
